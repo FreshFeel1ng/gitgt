@@ -368,12 +368,12 @@ second confirmation. It closes all app windows through their normal save and Git
 native exit cleanup.
 
 In branch, tag and stash browsers, bulk cleanup sits beside the header close action. Row context menus
-separate destructive actions below a divider. The stash browser starts with no row selected; Apply
-remains disabled until a stash is explicitly selected, while Apply previous stash stays at the footer's
-leading edge. A confirmation can carry one explicit, unchecked destructive-scope option; its chosen
+separate destructive actions below a divider. The stash browser opens on the requested sidebar entry when available, otherwise the first row. With no selection Apply is disabled. Apply previous stash stays at the footer's leading edge. A confirmation can carry one explicit, unchecked destructive-scope option; its chosen
 value is returned with the user's confirmation and rendered with the shared theme-aware checkbox.
 
 ## Popup placement
+
+An open child dialog makes its parent inactive. Escape dismisses only the active layer and leaves input method composition alone. A keyboard-opened Git picker starts at its search field or first enabled option. Disabling the trigger also dismisses its menu. Recent-project menu buttons identify both the action and project.
 
 Dropdowns measure the trigger and their content rather than guessing an offset. They use a 4px gap,
 flip above when the lower space is insufficient, and retain an 8px viewport edge. Long menus scroll
@@ -467,6 +467,11 @@ row with the three side choices on the left and red Mark Resolved aligned on the
 its three content choices above labeled current/ours (red) and incoming/theirs (green) panels. Show
 nearby context and normal diff changes. Fold long stretches outside the blocks with an expandable control and
 keep full context available in Unified. Narrow panes wrap action labels and controls in order.
+
+The conflict status line carries the remaining block count and compact previous/next arrows in
+Conflict resolution and Unified. One block gets a single locate button. Use the selected background
+and accent edge on the target header so a jump remains visible even at the end of the scroll area.
+Keep keyboard focus on the navigation control and preserve expanded context.
 
 Shared Git concepts follow standard Git GUI terminology in English and Chinese; GitGT-specific workspace
 concepts keep their own names. Action/title labels omit trailing ellipses; prompts/progress retain

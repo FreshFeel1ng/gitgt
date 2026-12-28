@@ -1,5 +1,12 @@
 # Unreleased
 
+- Fix Copy commit message only on macOS when loading the full commit message would outlast the clipboard activation window.
+- See how many conflicts remain in the current text file and jump to the previous or next unresolved block in the preview. Navigation leaves the file and staging area unchanged.
+- Keep files and same-name replacement folders visible in status and history. Compare images directly in status, commit history, file history and Stash.
+- Keep input method confirmation separate from opening a project, switching branches and picking a commit message. Close only the active dialog and keep disabled menu choices inactive.
+- Preserve queued Git command history across project switches. Mark shortened older output when the file limit is reached. Skip transcript buffers for silent Git reads.
+- Keep the website screenshot preview and FAQ open while release metadata loads or the selected platform changes.
+
 - Push renamed branches under the new local name from the destination menu or by toggling Track off and on. Refresh the after-commit target and prefer the tracked Pull source when a same-name branch is missing.
 
 - Select an Agent, model source and reasoning effort for each of ten AI tasks. Existing settings remain the default.

@@ -45,7 +45,7 @@ registry entries together. Key/placeholder tests prevent partial language additi
 Fresh preferences match the first supported system language, including regional variants, and follow the
 system's light/dark appearance. Explicit saved/imported choices take precedence. The shared select
 enhancer styles native values consistently and preserves change events, disabled fieldsets and keyboard
-focus; it introduces no runtime dependency.
+focus. Disabled option groups are excluded from pointer, typed and keyboard choices. Disabling the trigger closes an open menu. No runtime dependency is required.
 
 For AI settings, the [AI Agent specification](ai.md) owns the defaults and feature behavior. Add a dedicated
 AI section to Settings, using the existing preference schema/default and atomic persistence boundary.

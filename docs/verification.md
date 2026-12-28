@@ -11,6 +11,53 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## Conflict block navigation and copying commit messages
+
+The local source gate passed 826 frontend, 55 script and 323 ordinary native tests on Apple
+Silicon macOS. Six opt-in native tests were skipped by this gate. Desktop JS and CSS measured
+49,238 / 61,440 initial and 1,031,406 / 1,126,400 total gzip bytes. Website JS and CSS measured
+49,015 / 49,152 gzip bytes and screenshots measured 754,792 / 1,048,576 bytes.
+
+An optimized Dev build with an isolated application identifier opened two disposable local Git
+repositories. Using the commit row menu, Copy commit message only pasted the exact subject, blank
+line and multiline body including Chinese, indentation and emoji into an empty draft. The draft
+survived opening and closing a linked worktree and returning via the project chooser. The worktree
+remained on disk. Both history and file status showed the before and after WebP images.
+
+A three-block merge exercised previous and next in Conflict resolution and navigation in Unified.
+The highlighted block moved without expanding context. Choosing incoming for the middle block
+and both for the last reduced the count from three to two to one. The single locator remained
+available after the background view was released and restored. Choosing current for the first
+removed the controls. Git confirmed no unmerged entries and the staged file retained all three
+choices. No merge commit was made. Command history showed the successful stage. Escape closed
+the open selector and returned focus to its trigger, then closed the dialog on the next press.
+Chinese branch text was pasted and cancelled. IME composition and WebKit key code 229 were
+covered in automated tests. No Windows or Intel Mac GUI was exercised in this pass.
+
+## Keyboard, file previews and command history
+
+On Apple Silicon macOS, focused tests exercised composition keys (including 229), nested dismissal,
+disabled options, keyboard focus, file/directory replacements, image reads, pending history after
+cache eviction and bounded serialized transcripts. Website tests used delayed responses to exercise
+gallery focus, FAQ state and disposal. The local gate passed 821 frontend, 55 script and 323
+ordinary native tests and the desktop asset budget. The website exceeded its runtime budget on
+the first build. After removing five unreferenced keys from each catalog, the website build
+passed at 48,942 / 49,152 gzip bytes with 754,792 / 1,048,576 image bytes. Website formatting,
+catalogs, type checking, 38 website tests, script tests and contracts passed on the revised files.
+
+All six optional native cases passed separately. Signing used a temporary GnuPG keyring. The
+other five used a disposable local clone of GitGT at `e6e004e` with 650 additional synthetic
+commits and synthetic refs (783 commits, 5,222 refs and 2,021 tags in total). These exercised
+three 200-commit pages, file and line staging, stash, branches, tags, rebase, recovery, conflicts
+and worktree safeguards. All Git transports in the fixtures were local.
+
+Rust checking passed for x86_64-apple-darwin. The Windows
+x64 MSVC cross-check stopped while compiling ring because the Windows SDK C header `assert.h`
+was unavailable. These checks do not exercise Intel or Windows GUI, installation or signed upgrades.
+The optimized Apple Silicon GitGT Dev bundle launched with its existing session. A read-only
+check of the dark History window confirmed the first 200-row page, file list, commit details
+and diff were visible. No Git mutation was performed in the restored workspace.
+
 ## Renamed branch destinations
 
 React tests cover the Push destination menu, mixed selection, Track, select-all, existing and missing remote names, manually selected targets and identical local and remote display names. Commit and Pull tests check changed tracking and fallback choices. A native test uses two disposable local Git repositories to rename a tracked branch, reject a stale request, publish the new name and verify both the new upstream and the unchanged old remote tip.

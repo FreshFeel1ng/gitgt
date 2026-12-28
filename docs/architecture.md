@@ -77,7 +77,7 @@ failure and returns to Welcome without blocking other group tabs. Confirmed Work
 any open views, removes its tab, recent and Git-view preference records, and cancels its pending reads.
 The active repository name, its right-click menu, the File menu's Open existing repository action, Git footer
 path and the project-tab + menu's Open existing repository action share one searchable known-project list;
-Up/Down selects a result and Enter opens it. The chooser supports batch project deletion and separately
+Up/Down selects a result and Enter opens it. The shared keyboard helper leaves input method composition to the system, including the final key reported as 229 by WebKit. The chooser supports batch project deletion and separately
 confirmed local-folder deletion, then synchronizes workspace views. Group management is available from
 the welcome footer, group-row action and File/title context menus. It lists all groups, protects Default
 and supports batch deletion with select-all excluding Default, scrollable project tooltips and fixed-size

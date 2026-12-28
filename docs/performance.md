@@ -4,6 +4,10 @@ All production budgets live in `app.config.json`; the limits are 60 KiB for init
 
 ## Startup and view lifetime
 
+File status, commit history, file history and Stash compare images directly. The separate conflict read still runs when required. File history and Stash share one cancellable revision preview. Tree nodes allocate child maps only for directories. Ordinary file selection skips the list traversal needed for Shift ranges.
+
+Closed Git pickers skip option construction. Project and select navigation update only the old and new active rows. Tooltip hit testing reads text only for clipped labels or candidate icon buttons.
+
 MeiMei loads only the current locale’s phrase bank on demand. Download progress reuses the updater’s existing progress events and does not start a timer or reload the character. The AI dialog caches theme colors across stream frames. Agent discovery, context collection and
 execution run on blocking workers. On macOS, repeated lookups reuse the login environment until
 redetection, including known missing keys. The first stream chunk paints without a typing delay.
@@ -412,5 +416,7 @@ Scan-table CSS and its separate per-language catalog load with the scanner rathe
 Open title menus keep one disposable state listener per menu and update only disabled properties. Reference fallback probes are bounded, cancellable and applied only after locating a page; known branch jumps never probe tag visibility. Filter positioning uses the existing layout effect/native scrolling after virtual-content height changes, avoiding old-height clamping. Scan selection uses one local form listener and excludes known projects without further native reads.
 
 ## Per-project Git command history
+
+Silent streaming Git reads skip the 12 KiB history capture buffer. Recorded reads capture a bounded prefix in the stdout thread. The cache publishes a shared snapshot to the bounded writer queue before releasing its lock. The worker serializes outside both locks. A queued or in-flight snapshot takes precedence over disk after eviction. Normal application exit waits up to one second for pending history writes.
 
 Command history is read only when its dialog opens and is isolated by the authorized repository root. It keeps at most 99 user-initiated operation records per repository, sorted newest first; silent status, graph, reference and configuration reads are excluded, as is scheduled background fetch. The UI expands only the newest record on open. Its default checked mode allows multiple open rows, with a dropdown for single-row or all-row expansion. A copied record includes its timestamp, operation, command, output streams and result. Routine sync, ordinary changes and destructive/history-rewriting operations use distinct theme-aware operation hues; success, failure, cancellation, abort and other outcomes have separate status colors. The shared record header and bounded transcript renderer present matching command metadata and output in history and error details. Each command and each output stream has a byte cap, the on-disk JSON read is capped, and the in-memory LRU keeps a bounded number of projects. A single condition-variable writer coalesces pending snapshots per project and performs atomic writes off the Git command path. Starting a command persists a bounded running row; completion replaces it, and the next read marks a leftover running row as interrupted. The history view subscribes only while mounted and ignores events for other repository roots.

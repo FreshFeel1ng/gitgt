@@ -14,6 +14,10 @@ active repository before Fetch, so leaving the project during refresh cannot ini
 
 ## Optional review and workflow tools
 
+In status and commit trees, a deleted file and its same-name replacement directory (or the reverse) have independent rows. Collapsing a directory hides only its descendants. Left collapses and Right expands. Range selection follows the visible file order. A focused row control handles its own Enter key.
+
+During input method composition, repository and branch searches, commit history and menu searches leave confirmation and navigation to the input method. A nested cleanup, branch, tag or commit dialog owns dismissal until it closes. The parent keeps its filters and selection.
+
 File context menus open a dedicated file history that follows renames and previews each commit using
 its historical path. Reads are anchored to a commit, cancellable, capped at 100 entries per page and
 three retained pages; rows and text previews are virtualized. macOS Quick Look is explicit and uses
@@ -277,6 +281,8 @@ Git Actions scripts, ordering, colors and trigger rules are one application-wide
 Manual trigger prompts are nonmodal and do not install backdrop or outside-click dismissal. Their timeout defaults to 10 seconds and can be configured from 1 to 99 seconds. Clicking elsewhere leaves the prompt available while normal workspace controls remain usable; only its timeout or the explicit Run and Cancel buttons remove it. The popup's placement observer and listeners are disposed with the active Git view. Update installation waits for completed-operation trigger matching and queued automatic Actions; a pending manual prompt cancels preparation so its choice is not lost, while already downloaded update bytes remain available for retry.
 
 ## Per-project command history
+
+Cache eviction preserves pending writes, clears and the running state of commands still owned by this session. If JSON escaping takes the history over the 5 MiB file limit, the writer shortens older output fields and marks them as truncated. It preserves command identities, status and the newest transcript.
 
 The Git menu, project-title menu and workspace status bar open the same on-demand command-history dialog. It retains the current project's latest 99 user-initiated records, newest first. Each row summarizes the configured date/time, operation type, a concise command and one of five result states: success, failure, cancelled, aborted or other. Type and result filters stay in the title row; the unfiltered choice is labeled “All” or “全部”. Opening the dialog expands only the newest row. The default checked mode allows multiple expanded rows; a dropdown beside the title offers single-row and all-row expansion. Clicking the summary row toggles it, while the adjacent copy button copies the complete record including timestamp, command, output streams, result, duration and exit code. Expanded details use the global date format, full time on hover, and distinct command/stdout/stderr/result colors. Routine sync operations use an informational hue, ordinary local changes use the accent hue, and destructive/history-rewriting operations use danger red. Live updates follow the newest record only while the user is already reading at the top. UI refreshes and their silent status/diff/graph/reference reads are excluded, as is scheduled background fetch; explicit user operations such as Fetch remain visible. Running commands update in place; a persisted command left running by a previous application session is shown as interrupted. History changes from another project are ignored by the dialog. The shared record header and transcript renderer are also used by Git error details so time, operation, command summary, result and output keep the same hierarchy. Error details ignore backdrop and Escape dismissal and provide both a header X and footer Close button. Both the native Git menu and project-title Git submenu place command history directly above repository configuration and distinguish it with the blue accent.
 
@@ -783,6 +789,11 @@ Choices change only the selected block, keep working-file permissions and preser
 Keep both appends incoming content after current content. In rebase, the labels retain Git stage 2
 (target branch) and stage 3 (replayed commit) semantics.
 
+In Conflict resolution and Unified, the status row counts unresolved blocks in the selected text file.
+Previous and Next cycle through the rendered block headers. With one remaining block a single Locate
+button takes their place. Manual scrolling resets the navigation origin. A jump keeps focus, collapsed
+context and Git state intact. Unavailable, truncated and resolved previews have no block controls.
+
 ## Language and copy contract
 
 English is the canonical Git UI catalog; each supported locale has a complete independent file with
@@ -1121,6 +1132,11 @@ neutral and ahead/behind keep their semantic colors. The complete contract and p
 filter/reference behavior are in [the standalone graph specification](git-graph.md).
 
 With a selected commit row focused, Command+C on macOS and Ctrl+C on Windows copy the same subject, full SHA, author with email and timestamp as Copy commit information. Multiple rows follow display order. Text selections and editable controls retain native copying.
+
+Copy commit message only starts the clipboard write during the menu click on WebViews that accept deferred
+clipboard items. It supplies the plain-text subject and body from the selected commit once the read
+finishes. A replacement copy or disposing the view cancels the pending read. Older WebViews retain
+the text-copy fallback. Read errors stay distinct from clipboard errors.
 
 Copying shown labels from the commit-row context menu uses only reference badges currently visible on that row, in their
 rendered priority order, separated by spaces. The commit-details pane separately reads all refs that
