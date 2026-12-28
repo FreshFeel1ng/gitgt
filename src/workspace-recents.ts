@@ -1,3 +1,4 @@
+import { isCompositionKey } from './shared/keyboard'
 import './workspace-recents.css'
 import { escapeHtml as h } from './lib/settings'
 import { icon } from './lib/icons'
@@ -60,6 +61,7 @@ export function showRepositories(host: Host) {
   const selectedRoots = new Set<string>()
   let matches: Repository[] = []
   let activeIndex = -1
+  let buttons: NodeListOf<HTMLButtonElement>
   const updateSelectionControls = () => {
     const selectedCount = selectedRoots.size
     deleteSelected.hidden = !host.deleteRepositories || selectedCount === 0
@@ -77,17 +79,14 @@ export function showRepositories(host: Host) {
       activeResult.textContent = ''
       return
     }
-    activeIndex = Math.max(0, Math.min(matches.length - 1, index))
-    const active = results.querySelector<HTMLButtonElement>(`[data-project="${activeIndex}"]`)
-    results.querySelectorAll<HTMLButtonElement>('[data-project]').forEach((button, at) => {
-      const selected = at === activeIndex
-      button.dataset.active = String(selected)
-      button.setAttribute('aria-current', String(selected))
-    })
-    if (active) {
-      activeResult.textContent = matches[activeIndex]?.name || ''
-      active.scrollIntoView?.({ block: 'nearest' })
-    }
+    const next = Math.max(0, Math.min(matches.length - 1, index))
+    if (activeIndex === next) return
+    buttons[activeIndex]?.setAttribute('aria-current', 'false')
+    const active = buttons[next]
+    activeIndex = next
+    active.setAttribute('aria-current', 'true')
+    activeResult.textContent = matches[next].name
+    active.scrollIntoView?.({ block: 'nearest' })
   }
   const openActive = () => {
     const repo = matches[activeIndex]
@@ -128,7 +127,8 @@ export function showRepositories(host: Host) {
         updateSelectionControls()
       })
     })
-    results.querySelectorAll<HTMLButtonElement>('[data-project]').forEach((button) => {
+    buttons = results.querySelectorAll<HTMLButtonElement>('[data-project]')
+    buttons.forEach((button) => {
       button.addEventListener('click', () => {
         activeIndex = Number(button.dataset.project)
         openActive()
@@ -148,8 +148,8 @@ export function showRepositories(host: Host) {
         openProjectMenuAt(Number(button.dataset.project), event.clientX, event.clientY)
       })
     })
-    activeIndex = matches.length ? 0 : -1
-    activate(activeIndex)
+    activeIndex = -1
+    activate(0)
     updateSelectionControls()
   }
   selectAll.addEventListener('click', () => {
@@ -166,6 +166,7 @@ export function showRepositories(host: Host) {
   })
   input.addEventListener('input', update)
   input.addEventListener('keydown', (event) => {
+    if (isCompositionKey(event)) return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       if (!matches.length) return
       event.preventDefault()
@@ -179,7 +180,7 @@ export function showRepositories(host: Host) {
       input.selectionEnd === 0 &&
       matches[activeIndex]
     ) {
-      const trigger = results.querySelector<HTMLElement>(`[data-project="${activeIndex}"]`)
+      const trigger = buttons[activeIndex]
       if (trigger) {
         event.preventDefault()
         openProjectMenu(activeIndex, trigger, true)

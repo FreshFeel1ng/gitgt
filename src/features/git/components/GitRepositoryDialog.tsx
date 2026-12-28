@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import {
   lazy,
@@ -30,7 +31,7 @@ import {
   settingsPicker,
 } from './SettingsControls'
 import { jumpToGitCommit } from '../lib/gitGraphState'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 import { GitDialogs, type GitDialog } from './GitDialogs'
 import { branchContextMenuItems } from './branchContextMenu'
 import { branchOnRemote, branchesOnRemote } from '../lib/remoteBranches'
@@ -293,22 +294,8 @@ export function GitRepositoryDialog({
     if (list.current) list.current.scrollTop = 0
     setViewport((current) => ({ ...current, top: 0 }))
   }, [search, tab, refFilter])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !locked &&
-        !useUi.getState().confirmReq &&
-        !document.querySelector('[data-context-menu]')
-      ) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [locked, onClose])
+  const nested = cleanup || !!branchWorkflow
+  const dismiss = useDialogDismiss(onClose, locked || nested)
   useLayoutEffect(() => {
     const dropped = branchPages.removed - previousRemoved.current
     const added = branchPages.prepended - previousPrepended.current
@@ -372,7 +359,13 @@ export function GitRepositoryDialog({
     setViewport((current) => ({ ...current, top: node.scrollTop }))
   }
   const onSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    if (mode !== 'branches' || tab !== 'delete' || !refs.length) return
+    if (
+      mode !== 'branches' ||
+      tab !== 'delete' ||
+      !refs.length ||
+      isCompositionKey(event.nativeEvent)
+    )
+      return
     const current = refs.findIndex((ref) => id(ref) === activeBranch)
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
@@ -576,13 +569,12 @@ export function GitRepositoryDialog({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-5"
       data-shortcut-dialog
-      onMouseDown={(event) =>
-        dismissOnBackdrop(event, onClose, !locked && !useUi.getState().confirmReq)
-      }
+      onMouseDown={dismiss}
     >
       <div
         role="dialog"
         data-git-dialog
+        inert={nested || undefined}
         aria-modal="true"
         aria-label={title}
         className="flex h-[580px] max-h-[88vh] w-[760px] max-w-full flex-col overflow-hidden rounded-popup border border-line bg-panel shadow-popup"

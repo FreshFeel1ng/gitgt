@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { useLocale, useT } from '../i18n'
@@ -347,6 +348,7 @@ export function GitCommandHistoryDialog({ root, onClose }: { root: string; onClo
       data-shortcut-dialog
       onMouseDown={(event) => dismissOnBackdrop(event, onClose)}
       onKeyDown={(event) => {
+        if (isCompositionKey(event.nativeEvent)) return
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()

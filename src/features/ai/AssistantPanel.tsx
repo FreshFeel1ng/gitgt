@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../shared/keyboard'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../git/i18n'
 import { errorText } from '../git/lib/ipc'
@@ -134,8 +135,7 @@ export default function AssistantPanel({
               if (
                 event.key === 'Enter' &&
                 !event.shiftKey &&
-                !event.nativeEvent.isComposing &&
-                event.keyCode !== 229
+                !isCompositionKey(event.nativeEvent)
               ) {
                 event.preventDefault()
                 void submit()

@@ -269,3 +269,14 @@ it('renders group project names as emphasized text with secondary paths', () => 
   expect(tooltip.querySelector('.hover-tooltip-more')?.textContent).toBe('… 1 more')
   controller.abort()
 })
+
+it('does not collect text from entire untruncated views on hover', () => {
+  document.body.innerHTML = '<main><section><span>Row</span></section></main>'
+  const view = document.querySelector('main')!
+  const text = vi.spyOn(view, 'textContent', 'get')
+  boot()
+  view.querySelector('span')!.dispatchEvent(new Event('pointerover', { bubbles: true }))
+  vi.advanceTimersByTime(400)
+  expect(text).not.toHaveBeenCalled()
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+})

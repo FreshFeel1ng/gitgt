@@ -1,3 +1,4 @@
+import { isCompositionKey } from './keyboard'
 export function presentDialog(dialog: HTMLDialogElement): () => void {
   let dismiss = () => {}
   const outside = (event: MouseEvent) => {
@@ -25,6 +26,7 @@ export function presentDialog(dialog: HTMLDialogElement): () => void {
       ),
     )
   const keydown = (event: KeyboardEvent) => {
+    if (isCompositionKey(event)) return
     if (event.key === 'Escape') {
       event.preventDefault()
       dialog.dispatchEvent(new Event('cancel', { cancelable: true }))

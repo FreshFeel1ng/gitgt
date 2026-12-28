@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { GitSettingsSaveContext, type SettingsSaveAction } from './GitSettingsSave'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, type GitIdentity, type GitPreferences, type GitRemote } from '../lib/ipc'
@@ -117,6 +118,7 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
   }, [info, scope, globalIdentity])
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (isCompositionKey(event)) return
       if (useUi.getState().confirmReq || document.querySelector('[data-context-menu]')) return
       if (event.key === 'Escape') {
         event.preventDefault()

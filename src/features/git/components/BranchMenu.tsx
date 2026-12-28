@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useGit } from '../store/git'
 import { useUi } from '../store/ui'
@@ -120,7 +121,7 @@ export function BranchMenu({
   )
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (!dialogRef.current?.contains(document.activeElement)) return
+      if (isCompositionKey(event) || !dialogRef.current?.contains(document.activeElement)) return
       if (event.key === 'Escape' && !context && !useUi.getState().confirmReq) {
         event.preventDefault()
         dismiss()
@@ -194,6 +195,7 @@ export function BranchMenu({
             onChange={(event) => setQuery(event.target.value)}
             className="h-7 min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted placeholder:opacity-100"
             onKeyDown={(event) => {
+              if (isCompositionKey(event.nativeEvent)) return
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault()
                 const next = Math.max(

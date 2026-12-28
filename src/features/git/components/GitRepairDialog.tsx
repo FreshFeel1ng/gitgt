@@ -8,7 +8,7 @@ import { reportGitError } from '../lib/gitErrors'
 import { Icon } from './Icon'
 import { settingsButton } from './SettingsControls'
 import { Checkbox } from './Checkbox'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 export function GitRepairDialog({ root, onClose }: { root: string; onClose: () => void }) {
   const t = useT()
   const [data, setData] = useState<GitRepairPreview | null>(null)
@@ -50,17 +50,7 @@ export function GitRepairDialog({ root, onClose }: { root: string; onClose: () =
       request.current = ''
     }
   }, [scan])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !running && !useUi.getState().confirmReq) {
-        event.preventDefault()
-        event.stopPropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [running, onClose])
+  const dismiss = useDialogDismiss(onClose, running)
   const apply = async () => {
     if (!data || running || reading) return
     const target = reset ? data.resetPreview?.branch : data.target
@@ -108,9 +98,7 @@ export function GitRepairDialog({ root, onClose }: { root: string; onClose: () =
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-5"
-      onMouseDown={(event) =>
-        dismissOnBackdrop(event, onClose, !running && !useUi.getState().confirmReq)
-      }
+      onMouseDown={dismiss}
     >
       <div
         role="dialog"

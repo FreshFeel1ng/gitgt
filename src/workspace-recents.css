@@ -75,7 +75,7 @@
     text-align: left;
   }
   .all-repositories button:hover,
-  .all-repositories button[data-active='true'] {
+  .all-repositories button[aria-current='true'] {
     background: var(--c-hover);
   }
   .all-repositories button > span {

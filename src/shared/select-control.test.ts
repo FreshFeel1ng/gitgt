@@ -120,3 +120,36 @@ it('keeps multiple select choices open and synchronizes all selected values', ()
   expect(trigger.textContent).toContain('Codex, Claude')
   expect(changed).toHaveBeenCalledTimes(2)
 })
+
+it('skips disabled option groups for pointer, arrows, typeahead and boundary keys', async () => {
+  const root = document.querySelector<HTMLElement>('#controls')!
+  root.innerHTML =
+    '<select><optgroup disabled label="A"><option>Blocked</option></optgroup><option selected>Middle</option><optgroup disabled label="B"><option>Last</option></optgroup></select>'
+  const select = root.querySelector('select')!
+  const change = vi.fn()
+  select.addEventListener('change', change)
+  dispose = enhanceSelects(root)
+  const trigger = root.querySelector<HTMLButtonElement>('.select-trigger')!
+  const press = (key: string) =>
+    trigger.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  for (const key of ['Home', 'End', 'ArrowDown', 'ArrowUp', 'b', 'l']) {
+    trigger.click()
+    press(key)
+    expect(
+      document.getElementById(trigger.getAttribute('aria-activedescendant')!)?.textContent,
+    ).toBe('Middle')
+    press('Escape')
+  }
+  trigger.click()
+  const option = document.querySelector<HTMLElement>('[role="option"]')!
+  expect(option.getAttribute('aria-disabled')).toBe('true')
+  option.click()
+  expect(change).not.toHaveBeenCalled()
+  select.querySelector('optgroup')!.disabled = false
+  await Promise.resolve()
+  trigger.click()
+  press('Home')
+  press('Enter')
+  expect(select.value).toBe('Blocked')
+  expect(change).toHaveBeenCalledOnce()
+})

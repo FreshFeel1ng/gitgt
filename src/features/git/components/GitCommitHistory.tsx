@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { api, errorText, type GitCommitHistory as History } from '../lib/ipc'
@@ -190,6 +191,7 @@ export function GitCommitHistory({
       className="fixed z-50 flex w-[280px] max-w-[calc(100vw-16px)] flex-col overflow-hidden rounded-popup border border-line-soft bg-panel shadow-popup"
       style={{ left: x, top: y, height: 370, visibility: 'hidden' }}
       onKeyDown={(event) => {
+        if (isCompositionKey(event.nativeEvent)) return
         if (event.key === 'Escape') {
           event.preventDefault()
           event.stopPropagation()

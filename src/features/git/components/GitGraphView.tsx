@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import { gitActionEnabled } from '../lib/gitActionAvailability'
 import { normalizeRecentSearches } from '../../../shared/saved-searches'
@@ -2030,7 +2031,7 @@ export function GitGraphView({
         event.shiftKey ||
         event.metaKey !== mac ||
         event.ctrlKey === mac ||
-        event.nativeEvent.isComposing
+        isCompositionKey(event.nativeEvent)
       )
         return
     }
@@ -2393,7 +2394,8 @@ export function GitGraphView({
             title={search || t('git.graph.search')}
             onBlur={() => rememberSearch(search)}
             onKeyDown={(event) => {
-              if (event.key === 'Enter') rememberSearch(search)
+              if (event.key === 'Enter' && !isCompositionKey(event.nativeEvent))
+                rememberSearch(search)
             }}
           />
           <div className="git-input-actions">

@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useEffect, useRef, useState } from 'react'
 import { useUi } from '../store/ui'
 import { useT } from '../i18n'
@@ -20,6 +21,7 @@ export function GitShellDialogs() {
     setValue(prompt?.value ?? '')
     ref.current?.querySelector<HTMLElement>('input,button')?.focus()
     const key = (event: KeyboardEvent) => {
+      if (isCompositionKey(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()

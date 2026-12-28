@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../shared/keyboard'
 import {
   memo,
   lazy,
@@ -1335,8 +1336,7 @@ export default function AiHost({
                       if (
                         event.key === 'Enter' &&
                         !event.shiftKey &&
-                        !event.nativeEvent.isComposing &&
-                        event.nativeEvent.keyCode !== 229 &&
+                        !isCompositionKey(event.nativeEvent) &&
                         !event.repeat &&
                         !composing.current &&
                         performance.now() - compositionEnded.current > 50

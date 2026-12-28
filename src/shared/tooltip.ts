@@ -87,18 +87,21 @@ export function installTooltips(signal: AbortSignal, initial?: Event) {
         el.getAttribute('title') ||
         (el === target ? savedTitle : null)
       if (explicit) return { el, text: explicit }
-      const text = el.textContent?.trim()
-      if (text && (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)) {
+      // Reading textContent on a normal ancestor would copy its entire view on every hover.
+      if (!el.hasChildNodes()) continue
+      if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) {
         const style = getComputedStyle(el)
         if (
           style.textOverflow === 'ellipsis' ||
           Number(style.getPropertyValue('-webkit-line-clamp')) > 0
-        )
-          return { el, text }
+        ) {
+          const text = el.textContent?.trim()
+          if (text) return { el, text }
+        }
       }
-      if (el.matches('button, [role="button"]') && el.querySelector('svg') && !text) {
+      if (el.matches('button, [role="button"]')) {
         const name = el.getAttribute('aria-label')
-        if (name) return { el, text: name }
+        if (name && el.querySelector('svg') && !el.textContent?.trim()) return { el, text: name }
       }
     }
     return null

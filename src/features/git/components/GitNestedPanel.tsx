@@ -8,7 +8,7 @@ import { reportGitError } from '../lib/gitErrors'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { Icon } from './Icon'
 import { settingsButton, settingsInput } from './SettingsControls'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 
 export default function GitNestedPanel({
   root,
@@ -158,19 +158,7 @@ export default function GitNestedPanel({
       await load()
     }
   }
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !busy &&
-        !useUi.getState().confirmReq &&
-        !document.querySelector('[data-context-menu]')
-      )
-        setDraft(null)
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [busy])
+  const dismiss = useDialogDismiss(() => setDraft(null), !draft || busy)
   const draftTitle = draft
     ? `${t(kind === 'submodule' ? 'git.submodules' : 'git.subtrees')} · ${t(draft.action === 'pull' ? 'git.pull' : draft.action === 'push' ? 'git.push' : draft.action === 'split' ? 'git.graph.branchLabel' : draft.action === 'configure' ? 'common.edit' : 'common.add')}`
     : ''
@@ -219,7 +207,7 @@ export default function GitNestedPanel({
       {draft ? (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4"
-          onMouseDown={(event) => dismissOnBackdrop(event, () => setDraft(null), !busy)}
+          onMouseDown={dismiss}
         >
           <form
             role="dialog"

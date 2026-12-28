@@ -1436,6 +1436,11 @@ it('shows six recent projects and searches the complete local list on demand', a
   shell.initialize(state(Array.from({ length: 9 }, (_, i) => repo(`/project-${i}`))))
   render()
   expect(host.querySelectorAll('.recent-repository')).toHaveLength(6)
+  for (const menu of host.querySelectorAll<HTMLButtonElement>('[data-recent-menu]')) {
+    expect(menu.getAttribute('aria-haspopup')).toBe('menu')
+    expect(menu.title).toBe('More')
+    expect(menu.getAttribute('aria-label')).toContain(menu.dataset.recentMenu!.slice(1))
+  }
   element('[data-all-repositories]').click()
   await vi.waitFor(() => expect(document.querySelector('[data-project-search]')).not.toBeNull())
   expect(document.querySelectorAll('[data-project]')).toHaveLength(9)
@@ -1533,6 +1538,13 @@ it('opens the active repository context menu with Left and closes it with horizo
   shell.handleMenu('shell:repositories')
   await vi.waitFor(() => expect(document.querySelector('[data-project-search]')).not.toBeNull())
   const search = document.querySelector<HTMLInputElement>('[data-project-search]')!
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ['ArrowDown', 'ArrowLeft', 'Enter'])
+      search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...ime }))
+    expect(document.querySelector('.repository-menu')).toBeNull()
+    expect(document.querySelector('[data-project="0"]')?.getAttribute('aria-current')).toBe('true')
+    expect(search.isConnected).toBe(true)
+  }
   search.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
   expect(document.querySelector('[data-project="1"]')?.getAttribute('aria-current')).toBe('true')
   search.setSelectionRange(0, 0)

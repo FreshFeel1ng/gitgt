@@ -20,7 +20,7 @@ import {
 } from './SettingsControls'
 import { GitCommitPicker } from './GitCommitPicker'
 import { jumpToGitCommit, type GitJumpRef } from '../lib/gitGraphState'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 import { GitDialogs, type GitDialog } from './GitDialogs'
 
 const GitCleanupDialog = lazy(() => import('./GitCleanupDialog'))
@@ -162,23 +162,8 @@ export function GitTagsDialog({
       }
     }
   }, [root, search, sourceFilter, tab, reload])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !locked &&
-        !picker &&
-        !useUi.getState().confirmReq &&
-        !document.querySelector('[data-context-menu]')
-      ) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [locked, picker, onClose])
+  const nested = cleanup || picker || !!deleteDialog
+  const dismiss = useDialogDismiss(onClose, locked || nested)
   const changed = () => {
     setReload((value) => value + 1)
     onChanged()
@@ -338,14 +323,14 @@ export function GitTagsDialog({
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-5"
       data-shortcut-dialog
-      onMouseDown={(event) => dismissOnBackdrop(event, onClose, !locked && !picker)}
+      onMouseDown={dismiss}
     >
       <div
         role="dialog"
         data-git-dialog
+        inert={nested || undefined}
         aria-modal="true"
         aria-label={t('git.tags.title')}
-        inert={picker ? true : undefined}
         className="flex h-[540px] max-h-[88vh] w-[760px] max-w-full flex-col overflow-hidden rounded-popup border border-line bg-panel shadow-popup"
         onMouseDown={(event) => event.stopPropagation()}
       >

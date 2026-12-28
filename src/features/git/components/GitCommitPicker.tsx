@@ -5,7 +5,7 @@ import { useT } from '../i18n'
 import { reportGitError } from '../lib/gitErrors'
 import { Icon } from './Icon'
 import { settingsButton, settingsInput } from './SettingsControls'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 
 export function GitCommitPicker({
   root,
@@ -56,21 +56,11 @@ export function GitCommitPicker({
       void api.gitCancelRead(id).catch(() => {})
     }
   }, [root, search, offset])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [onClose])
+  const dismiss = useDialogDismiss(onClose)
   return (
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/35 p-5"
-      onMouseDown={(event) => dismissOnBackdrop(event, onClose)}
+      onMouseDown={dismiss}
       data-shortcut-dialog
     >
       <div

@@ -14,15 +14,24 @@ it('focuses history search after hidden placement and dismisses with Escape', as
   const host = document.createElement('div')
   document.body.append(host)
   const renderer = createRoot(host),
+    pick = vi.fn(),
     close = vi.fn()
   try {
     await act(async () =>
       renderer.render(
-        <GitCommitHistory root="/test" x={40} y={100} onPick={() => {}} onClose={close} />,
+        <GitCommitHistory root="/test" x={40} y={100} onPick={pick} onClose={close} />,
       ),
     )
     const search = document.querySelector<HTMLInputElement>('[role="dialog"] input')!
     expect(document.activeElement).toBe(search)
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+      await act(async () => {
+        for (const key of ['Enter', 'Escape'])
+          search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...ime }))
+      })
+    }
+    expect(pick).not.toHaveBeenCalled()
+    expect(close).not.toHaveBeenCalled()
     await act(async () =>
       search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
     )

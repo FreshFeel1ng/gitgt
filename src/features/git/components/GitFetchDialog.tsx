@@ -6,8 +6,7 @@ import { branchMutation, useGit } from '../store/git'
 import { reportGitError } from '../lib/gitErrors'
 import { OperationOption, Row, settingsButton, settingsPicker } from './SettingsControls'
 import { Picker } from './Picker'
-import { useUi } from '../store/ui'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 
 export default function GitFetchDialog({ root, onClose }: { root: string; onClose: () => void }) {
   const t = useT()
@@ -68,35 +67,11 @@ export default function GitFetchDialog({ root, onClose }: { root: string; onClos
     void useGit.getState().loadProjectPreferences(root, true)
     if (success && alive.current) onClose()
   }
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (useUi.getState().confirmReq || document.querySelector('[data-context-menu]')) return
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault()
-        onClose()
-      }
-      if (event.key === 'Tab') {
-        const nodes = [
-          ...(dialog.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled)',
-          ) ?? []),
-        ].filter((node) => node.getClientRects().length)
-        if (event.shiftKey && document.activeElement === nodes[0]) {
-          event.preventDefault()
-          nodes.at(-1)?.focus()
-        } else if (!event.shiftKey && document.activeElement === nodes.at(-1)) {
-          event.preventDefault()
-          nodes[0]?.focus()
-        }
-      }
-    }
-    window.addEventListener('keydown', key)
-    return () => window.removeEventListener('keydown', key)
-  }, [busy, onClose])
+  const dismiss = useDialogDismiss(onClose, busy, dialog)
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4"
-      onMouseDown={(event) => dismissOnBackdrop(event, onClose, !busy)}
+      onMouseDown={dismiss}
     >
       <div
         ref={dialog}

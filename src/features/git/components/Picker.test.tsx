@@ -1,8 +1,77 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
+import { MultiPicker } from './MultiPicker'
 import { Picker } from './Picker'
 import { filterPicker } from './SettingsControls'
+
+it.each(['single', 'multiple'])(
+  'keeps %s picker focus inside keyboard-opened menus and discards a disabled menu',
+  async (kind) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const onPick = vi.fn()
+    const options = ['first', 'second'].map((id) => ({ id, label: id }))
+    const render = (searchable: boolean, disabled = false, inherited = false) => {
+      const props = { label: 'Branch', options, searchable, disabled, onPick }
+      return act(async () =>
+        root.render(
+          <fieldset disabled={inherited}>
+            {kind === 'single' ? (
+              <Picker {...props} value="second" />
+            ) : (
+              <MultiPicker
+                {...props}
+                value={['second']}
+                maxSelected={1}
+                emptyLabel="Select"
+                emptyMenuLabel="Empty"
+              />
+            )}
+          </fieldset>,
+        ),
+      )
+    }
+    try {
+      for (const searchable of [false, true]) {
+        await render(searchable)
+        const trigger = host.querySelector('button')!
+        trigger.focus()
+        await act(async () => trigger.click())
+        const menu = document.querySelector('[data-context-menu]')!
+        const option = menu.querySelector<HTMLButtonElement>('button:not(:disabled)')!
+        expect(document.activeElement).toBe(searchable ? menu.querySelector('input') : option)
+        expect(option.textContent).toBe(kind === 'single' ? 'first' : 'second')
+        await render(searchable, !searchable, searchable)
+        expect(trigger.getAttribute('aria-expanded')).toBe('false')
+        expect(menu.isConnected).toBe(false)
+        await render(searchable)
+        expect(document.querySelector('[data-context-menu]')).toBeNull()
+        expect(onPick).not.toHaveBeenCalled()
+      }
+      await render(false)
+      const trigger = host.querySelector('button')!
+      await act(async () => trigger.click())
+      const key = (key: string) =>
+        act(async () => {
+          document.activeElement!.dispatchEvent(
+            new KeyboardEvent('keydown', { key, bubbles: true }),
+          )
+        })
+      await key('Enter')
+      expect(onPick).toHaveBeenCalledWith(kind === 'single' ? 'first' : [])
+      if (kind === 'multiple') await key('Escape')
+      expect(document.activeElement).toBe(trigger)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+      vi.unstubAllGlobals()
+    }
+  },
+)
+
 it('searches long branch lists and selects the matching complete name', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   const host = document.createElement('div')

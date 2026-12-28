@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useEffect, useRef, useState } from 'react'
 import { useGit, branchMutation } from '../store/git'
 import { createBranch } from '../lib/actions'
@@ -144,6 +145,7 @@ function GitDialogForm({
   }, [branchActionNeedsPreflight, branch?.name, current, dialog.root])
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (isCompositionKey(event)) return
       if (event.key === 'Escape') {
         if (document.querySelector('[data-context-menu]') || useUi.getState().confirmReq) return
         event.preventDefault()

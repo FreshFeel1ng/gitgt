@@ -159,3 +159,30 @@ it.each([false, true])(
     )
   },
 )
+
+it.each([GitPullDialog, GitFetchDialog])(
+  'keeps focus inside %s and leaves IME escape to the input method',
+  async (Dialog) => {
+    const close = vi.fn()
+    await act(async () => renderer.render(<Dialog root="/repo" onClose={close} />))
+    const controls = [
+      ...host.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)'),
+    ]
+    for (const control of controls)
+      Object.defineProperty(control, 'getClientRects', {
+        value: () => [control.getBoundingClientRect()],
+      })
+    const first = controls[0],
+      last = controls.at(-1)!
+    first.focus()
+    for (const ime of [{ isComposing: true }, { keyCode: 229 }])
+      first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, ...ime }))
+    expect(close).not.toHaveBeenCalled()
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, shiftKey: true }))
+    expect(document.activeElement).toBe(last)
+    last.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }))
+    expect(document.activeElement).toBe(first)
+    first.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    expect(close).toHaveBeenCalledOnce()
+  },
+)

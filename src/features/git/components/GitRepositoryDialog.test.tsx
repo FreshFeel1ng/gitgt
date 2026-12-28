@@ -237,7 +237,7 @@ it('uses branch-list arrows to select, locate with ArrowRight and switch with En
   }
 })
 
-it('locates HEAD and closes when Enter selects the already checked out local branch', async () => {
+it.each(['row', 'search'])('locates HEAD on Enter from the current branch %s', async (origin) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'ResizeObserver',
@@ -301,101 +301,24 @@ it('locates HEAD and closes when Enter selects the already checked out local bra
     await act(async () =>
       vi.waitFor(() => expect(host.querySelector('[data-branch-ref="local:main"]')).not.toBeNull()),
     )
-    const currentBranch = host.querySelector<HTMLElement>('[data-branch-ref="local:main"]')!
-    await act(async () => {
-      currentBranch.focus()
-      currentBranch.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
-    })
-
-    expect(branchTip).toHaveBeenCalledWith(root, 'main', expect.any(String), 'local')
-    expect(checkout).not.toHaveBeenCalled()
-    expect(graphJump).toHaveBeenCalledWith(
-      expect.objectContaining({
-        detail: { root, sha: head, ref: { name: 'main', kind: 'local' } },
-      }),
-    )
-    expect(close).toHaveBeenCalledOnce()
-    expect(onChanged).not.toHaveBeenCalled()
-  } finally {
-    window.removeEventListener('git:graph-jump', graphJump)
-    await act(async () => renderer.unmount())
-    host.remove()
-    useGit.setState(initial, true)
-    useWorkspace.setState(initialWorkspace, true)
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  }
-})
-
-it('locates HEAD and closes when Enter selects the already checked out local branch', async () => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  )
-  applyLocale('en')
-  const initial = useGit.getState()
-  const initialWorkspace = useWorkspace.getState()
-  const root = '/current-branch-location-test'
-  const close = vi.fn()
-  const onChanged = vi.fn()
-  const head = 'a'.repeat(40)
-  useGit.setState({ busy: null })
-  useWorkspace.setState({
-    roots: [{ id: root, name: 'Current branch', isGitRepo: true }],
-    activeRootId: root,
-  })
-  vi.spyOn(useGit.getState(), 'loadBranches').mockResolvedValue(undefined)
-  vi.spyOn(api, 'gitBranchPage').mockResolvedValue({
-    current: 'main',
-    detached: false,
-    head,
-    branches: [
-      {
-        name: 'main',
-        kind: 'local',
-        current: true,
-        upstream: '',
-        sha: head,
-        time: 2,
-        subject: 'current head',
-      },
-    ],
-    remotes: [],
-    hasMore: false,
-    nextCursor: '',
-  })
-  const branchTip = vi.spyOn(api, 'gitBranchTip').mockResolvedValue(head)
-  const checkout = vi.spyOn(api, 'gitCheckout').mockResolvedValue('')
-  vi.spyOn(api, 'gitWorktreeList').mockResolvedValue([])
-  vi.spyOn(api, 'gitCancelRead').mockResolvedValue(undefined)
-  const graphJump = vi.fn()
-  const host = document.createElement('div')
-  document.body.append(host)
-  const renderer = createRoot(host)
-  window.addEventListener('git:graph-jump', graphJump)
-  try {
-    await act(async () =>
-      renderer.render(
-        <GitRepositoryDialog root={root} mode="branches" onClose={close} onChanged={onChanged} />,
-      ),
-    )
-    await act(async () =>
-      [...host.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
-        .find((button) => button.textContent === t('git.repo.deleteBranches'))!
-        .click(),
-    )
-    await act(async () =>
-      vi.waitFor(() => expect(host.querySelector('[data-branch-ref="local:main"]')).not.toBeNull()),
-    )
-    const search = host.querySelector<HTMLInputElement>(
-      `input[placeholder="${t('branch.searchPlaceholder')}"]`,
+    const target = host.querySelector<HTMLElement>(
+      origin === 'row'
+        ? '[data-branch-ref="local:main"]'
+        : `input[placeholder="${t('branch.searchPlaceholder')}"]`,
     )!
+    target.focus()
+    if (origin === 'search') {
+      for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+        await act(async () => {
+          for (const key of ['Escape', 'Enter'])
+            target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...ime }))
+        })
+      }
+      expect(close).not.toHaveBeenCalled()
+      expect(branchTip).not.toHaveBeenCalled()
+    }
     await act(async () =>
-      search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
     )
 
     expect(branchTip).toHaveBeenCalledWith(root, 'main', expect.any(String), 'local')
@@ -834,6 +757,7 @@ it('keeps branch deletion in its own context-menu section and protects the curre
     const localDeleteDialog = document.querySelector<HTMLElement>(
       `[role="dialog"][aria-label="${t('git.deleteBranch')}"]`,
     )!
+    expect(host.querySelector('[role="dialog"]')!.hasAttribute('inert')).toBe(true)
     const localBranchName = localDeleteDialog.querySelector<HTMLElement>('[data-branch-name]')!
     expect(localBranchName.className).toContain('text-warning')
     expect(localBranchName.className).not.toContain('font-semibold')
@@ -847,14 +771,11 @@ it('keeps branch deletion in its own context-menu section and protects the curre
     expect(remoteDelete.checked).toBe(false)
     expect(remoteDelete.disabled).toBe(false)
     await act(async () =>
-      [
-        ...document.querySelectorAll<HTMLButtonElement>(
-          `[role="dialog"][aria-label="${t('git.deleteBranch')}"] button`,
-        ),
-      ]
-        .find((button) => button.textContent === t('common.cancel'))!
-        .click(),
+      remoteDelete.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
     )
+    expect(localDeleteDialog.isConnected).toBe(false)
+    expect(feature.isConnected).toBe(true)
+    expect(host.querySelector('[role="dialog"]')!.hasAttribute('inert')).toBe(false)
 
     await act(async () => {
       const main = host.querySelector<HTMLElement>('[title^="main"]')!.closest('.grid.h-7')!

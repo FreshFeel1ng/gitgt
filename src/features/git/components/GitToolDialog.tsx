@@ -1,3 +1,5 @@
+import { cycleDialogTab } from './useDialogDismiss'
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { useT } from '../i18n'
 import { useUi } from '../store/ui'
@@ -59,27 +61,14 @@ export function GitToolDialog({
           height: fill ? '85vh' : size === 'list' ? 540 : undefined,
         }}
         onKeyDown={(event) => {
+          if (isCompositionKey(event.nativeEvent)) return
           if (useUi.getState().confirmReq || document.querySelector('[data-context-menu]')) return
           if (event.key === 'Escape' && !busy) {
             event.preventDefault()
             event.stopPropagation()
             onClose()
           }
-          if (event.key !== 'Tab') return
-          const nodes = [
-            ...(dialog.current?.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
-            ) ?? []),
-          ].filter((node) => node.getClientRects().length)
-          const first = nodes[0],
-            last = nodes.at(-1)
-          if (event.shiftKey && document.activeElement === first) {
-            event.preventDefault()
-            last?.focus()
-          } else if (!event.shiftKey && document.activeElement === last) {
-            event.preventDefault()
-            first?.focus()
-          }
+          if (event.key === 'Tab') cycleDialogTab(event, dialog.current)
         }}
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-line px-4 py-3">

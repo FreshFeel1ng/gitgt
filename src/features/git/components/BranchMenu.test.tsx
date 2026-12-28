@@ -140,6 +140,15 @@ it('moves through branch search results with arrows and locates the active resul
   expect(
     host.querySelector('[data-branch-ref="local:feature/local"]')?.getAttribute('data-active'),
   ).toBe('true')
+  for (const ime of [{ isComposing: true }, { keyCode: 229 }]) {
+    for (const key of ['ArrowDown', 'ArrowRight', 'Enter', 'Escape']) {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...ime })
+      await act(async () => input.dispatchEvent(event))
+      expect(event.defaultPrevented).toBe(false)
+    }
+  }
+  expect(locate).not.toHaveBeenCalled()
+  expect(close).not.toHaveBeenCalled()
   await act(async () =>
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })),
   )

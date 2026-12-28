@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import {
   dropRebaseSelection,
   formatSquashedCommitMessage,
@@ -315,6 +316,7 @@ export function GitHistoryDialogs({
   }, [dialog.root, preview?.sha, preview?.parents[0], file])
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
+      if (isCompositionKey(event)) return
       if (event.key !== 'Escape') return
       const { confirmReq, promptReq } = useUi.getState()
       if (confirmReq || promptReq || document.querySelector('[data-context-menu]')) return

@@ -3,12 +3,11 @@ import { api, errorCode, type GitRepositoryRefs, type GitPreferences } from '../
 import { branchOnRemote, branchesOnRemote } from '../lib/remoteBranches'
 import { useT } from '../i18n'
 import { useGit, branchMutation } from '../store/git'
-import { useUi } from '../store/ui'
 import { reportGitError } from '../lib/gitErrors'
 import { sanitizeGitText } from '../../../lib/redact'
 import { Picker } from './Picker'
 import { Icon } from './Icon'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useDialogDismiss } from './useDialogDismiss'
 import {
   OperationOption,
   Row,
@@ -84,36 +83,7 @@ export function GitPullDialog({ root, onClose }: { root: string; onClose: () => 
     branches.values().next().value ??
     ''
   const url = data?.remotes.find((r) => r.name === remote)?.url ?? ''
-  useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
-      if (useUi.getState().confirmReq || document.querySelector('[data-context-menu]')) return
-      if (
-        event.key === 'Escape' &&
-        !busy &&
-        !useUi.getState().confirmReq &&
-        !document.querySelector('[data-context-menu]')
-      ) {
-        event.preventDefault()
-        onClose()
-      }
-      if (event.key === 'Tab') {
-        const nodes = [
-          ...(dialog.current?.querySelectorAll<HTMLElement>(
-            'button:not(:disabled),input:not(:disabled)',
-          ) ?? []),
-        ].filter((node) => node.getClientRects().length)
-        if (event.shiftKey && document.activeElement === nodes[0]) {
-          event.preventDefault()
-          nodes.at(-1)?.focus()
-        } else if (!event.shiftKey && document.activeElement === nodes.at(-1)) {
-          event.preventDefault()
-          nodes[0]?.focus()
-        }
-      }
-    }
-    window.addEventListener('keydown', escape)
-    return () => window.removeEventListener('keydown', escape)
-  }, [busy, onClose])
+  const dismiss = useDialogDismiss(onClose, busy, dialog)
   const submit = async () => {
     if (!data || !options || busy || loading || !selected) return
     const localHead = data.refs.find((r) => r.kind === 'local' && r.name === local)?.sha
@@ -139,7 +109,7 @@ export function GitPullDialog({ root, onClose }: { root: string; onClose: () => 
   return (
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-4"
-      onMouseDown={(event) => dismissOnBackdrop(event, onClose, !busy)}
+      onMouseDown={dismiss}
     >
       <div
         ref={dialog}

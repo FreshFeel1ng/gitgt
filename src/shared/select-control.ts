@@ -1,8 +1,16 @@
+import { isCompositionKey } from './keyboard'
 import './select-control.css'
 import { positionPopup } from './popup'
 import { icon } from '../lib/icons'
 
 let nextId = 0
+
+function disabled(option: HTMLOptionElement) {
+  return (
+    option.disabled ||
+    (option.parentElement instanceof HTMLOptGroupElement && option.parentElement.disabled)
+  )
+}
 
 /** Keep native value/change/form behavior; share one small, keyboard-accessible visual control. */
 export function enhanceSelects(root: HTMLElement): () => void {
@@ -65,7 +73,7 @@ export function enhanceSelects(root: HTMLElement): () => void {
         item.className = 'select-option'
         item.id = menu.id + '-' + index
         item.setAttribute('role', 'option')
-        item.setAttribute('aria-disabled', String(option.disabled))
+        item.setAttribute('aria-disabled', String(disabled(option)))
         item.title = option.textContent || ''
         const label = document.createElement('span')
         label.textContent = option.textContent
@@ -116,11 +124,10 @@ export function enhanceSelects(root: HTMLElement): () => void {
       )
     }
     function highlight(index: number): void {
+      if (options[active]) options[active].dataset.active = 'false'
       active = index
-      options.forEach((option, position) => {
-        option.dataset.active = String(position === index)
-      })
       if (options[index]) {
+        options[index].dataset.active = 'true'
         trigger.setAttribute('aria-activedescendant', options[index].id)
         options[index].scrollIntoView?.({ block: 'nearest' })
       }
@@ -149,7 +156,7 @@ export function enhanceSelects(root: HTMLElement): () => void {
       highlight(select.selectedIndex)
     }
     function choose(index: number): void {
-      if (select.matches(':disabled') || !select.options[index] || select.options[index].disabled)
+      if (select.matches(':disabled') || !select.options[index] || disabled(select.options[index]))
         return
       if (multiple) {
         select.options[index].selected = !select.options[index].selected
@@ -163,10 +170,10 @@ export function enhanceSelects(root: HTMLElement): () => void {
       trigger.focus({ preventScroll: true })
       select.dispatchEvent(new Event('change', { bubbles: true }))
     }
-    function move(direction: number): void {
-      let index = active + direction
+    function move(direction: number, start = active): void {
+      let index = start + direction
       while (index >= 0 && index < options.length) {
-        if (!select.options[index].disabled) {
+        if (!disabled(select.options[index])) {
           highlight(index)
           break
         }
@@ -186,18 +193,15 @@ export function enhanceSelects(root: HTMLElement): () => void {
     trigger.addEventListener(
       'keydown',
       (event) => {
+        if (isCompositionKey(event)) return
         if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(event.key)) {
           event.preventDefault()
           if (menu.hidden) open()
           else if (event.key === 'Enter' || event.key === ' ') choose(active)
           else if (event.key === 'ArrowDown' || event.key === 'ArrowUp')
             move(event.key === 'ArrowDown' ? 1 : -1)
-          else {
-            const enabled = Array.from(select.options)
-              .map((option, index) => (option.disabled ? -1 : index))
-              .filter((index) => index >= 0)
-            highlight(event.key === 'Home' ? enabled[0] : enabled.at(-1)!)
-          }
+          else if (event.key === 'Home') move(1, -1)
+          else move(-1, options.length)
         } else if (event.key === 'Escape' && !menu.hidden) {
           event.preventDefault()
           event.stopPropagation()
@@ -209,7 +213,7 @@ export function enhanceSelects(root: HTMLElement): () => void {
           typed = typed.slice(-64)
           typedAt = now
           const index = Array.from(select.options).findIndex(
-            (option) => !option.disabled && option.text.toLocaleLowerCase().startsWith(typed),
+            (option) => !disabled(option) && option.text.toLocaleLowerCase().startsWith(typed),
           )
           if (index >= 0) {
             event.preventDefault()

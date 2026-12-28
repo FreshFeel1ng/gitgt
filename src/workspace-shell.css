@@ -103,27 +103,6 @@
     gap: 4px;
     border-bottom: 1px solid var(--c-border);
   }
-  .home-tab {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 28px;
-    height: 28px;
-    color: var(--c-muted);
-    border-radius: var(--r-tab);
-  }
-  .home-tab:hover {
-    color: var(--c-fg);
-    background: var(--c-hover-soft);
-  }
-  .home-tab[aria-selected='true'] {
-    color: var(--c-accent);
-    background: var(--c-bg);
-    box-shadow:
-      inset 0 0 0 1px var(--c-tab-active-border),
-      var(--elev-tab);
-  }
   .repository-tab {
     display: flex;
     align-items: center;
@@ -185,9 +164,6 @@
   .tab-close:hover {
     color: var(--c-fg);
     background: var(--c-hover-strong);
-  }
-  .tab-settings {
-    margin-left: auto;
   }
   .repository-main {
     overflow: hidden;
@@ -290,31 +266,6 @@
     color: var(--c-muted);
     font-size: var(--text-2xs);
     font-weight: var(--font-weight-medium);
-  }
-  .repository-search {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 60%;
-    border: 1px solid var(--c-border);
-    border-radius: var(--r-control);
-    padding: 0 8px;
-    color: var(--c-muted);
-    background: var(--c-bg);
-  }
-  .repository-search input {
-    width: 180px;
-    min-width: 0;
-    height: 28px;
-    padding: 0;
-    border: 0;
-    outline: none;
-    background: none;
-    color: var(--c-fg);
-    font-size: var(--text-xs);
-  }
-  .repository-search:focus-within {
-    border-color: var(--c-accent);
   }
   .recent-repositories {
     display: grid;
@@ -449,12 +400,6 @@
   @media (max-width: 600px) {
     .recent-heading {
       flex-wrap: wrap;
-    }
-    .repository-search {
-      max-width: 100%;
-    }
-    .repository-search input {
-      width: 100%;
     }
     .recent-group {
       display: none;

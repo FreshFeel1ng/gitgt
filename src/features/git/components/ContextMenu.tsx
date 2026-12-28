@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon, type IconName } from './Icon'
@@ -70,11 +71,10 @@ export function ContextMenu({
   const [visibleCount, setVisibleCount] = useState(pageSize ?? items.length)
   const previousScroll = useRef(0)
   const pendingFocus = useRef<number | null>(null)
+  const query = search.trim().toLocaleLowerCase()
   const matches = searchLabel
     ? items.filter(
-        (item) =>
-          item.type !== 'separator' &&
-          item.label.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+        (item) => item.type !== 'separator' && item.label.toLocaleLowerCase().includes(query),
       )
     : items
   const filtered = pageSize ? matches.slice(0, visibleCount) : matches
@@ -124,26 +124,25 @@ export function ContextMenu({
   }, [x, y, items, search, maxHeight, minWidth, width, anchor, align])
 
   useEffect(() => {
-    const topmost = () =>
-      document
-        .querySelectorAll('[data-context-menu]')
-        .item(document.querySelectorAll('[data-context-menu]').length - 1) === ref.current
-    const onDown = (e: MouseEvent) => {
-      if ((e.target as Element)?.closest?.('[data-context-menu]')) return
-      if (!ref.current?.contains(e.target as Node) && !anchor?.contains(e.target as Node)) onClose()
+    const onDown = (event: MouseEvent) => {
+      const target = event.target
+      if (!(target instanceof Node) || anchor?.contains(target)) return
+      if (target instanceof Element && target.closest('[data-context-menu]')) return
+      if (!ref.current?.contains(target)) onClose()
     }
-    const onKey = (e: KeyboardEvent) => {
-      if (!topmost()) return
-      if (e.key === 'Escape') {
-        // Menus consume Escape so the owning dialog is not dismissed by the same key.
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      } else if (dismissOnHorizontalArrow && ['ArrowLeft', 'ArrowRight'].includes(e.key)) {
-        e.preventDefault()
-        e.stopPropagation()
-        onClose()
-      }
+    const onKey = (event: KeyboardEvent) => {
+      if (isCompositionKey(event)) return
+      if (
+        event.key !== 'Escape' &&
+        !(dismissOnHorizontalArrow && ['ArrowLeft', 'ArrowRight'].includes(event.key))
+      )
+        return
+      const menus = document.querySelectorAll('[data-context-menu]')
+      if (menus.item(menus.length - 1) !== ref.current) return
+      // Only the front menu consumes the key, leaving its owning dialog open.
+      event.preventDefault()
+      event.stopPropagation()
+      onClose()
     }
     const scroll = (event: Event) => {
       if (
@@ -189,6 +188,7 @@ export function ContextMenu({
       }}
       onMouseDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
+        if (isCompositionKey(event.nativeEvent)) return
         if (event.key === 'Enter') {
           const target = (event.target as HTMLElement).closest<HTMLButtonElement>(
             '[data-menu-index]',

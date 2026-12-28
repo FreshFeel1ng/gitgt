@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { useGitConflictPreview } from '../lib/useGitConflictPreview'
 import { useRepositoryView } from '../lib/repositoryView'
 import { DEFAULT_REPOSITORY_VIEW } from '../../../shared/repository-views'
@@ -1509,6 +1510,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 : t('git.commitPlaceholder')
             }
             onKeyDown={(event) => {
+              if (isCompositionKey(event.nativeEvent)) return
               if (event.key === 'Tab' && !event.shiftKey && !message && suggestion) {
                 event.preventDefault()
                 setMessage(suggestion)

@@ -1,3 +1,4 @@
+import { isCompositionKey } from '../../../shared/keyboard'
 import { SettingsSave } from './GitSettingsSave'
 import { useT } from '../i18n'
 import { useEffect, useState } from 'react'
@@ -37,6 +38,7 @@ function PreviewNumber({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={save}
       onKeyDown={(event) => {
+        if (isCompositionKey(event.nativeEvent)) return
         if (event.key === 'Enter') {
           event.preventDefault()
           save()
