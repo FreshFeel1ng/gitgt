@@ -209,6 +209,37 @@ pub fn collect(
     if !status.is_repo || status.error.is_some() {
         return Err(AppError::new("Repository status is unavailable."));
     }
+    if matches!(scope.kind.as_str(), "assistant" | "assistantGuard") {
+        if !scope.items.is_empty()
+            || !scope.paths.is_empty()
+            || !scope.revision.is_empty()
+            || !scope.parent.is_empty()
+        {
+            return Err(AppError::c("git.invalidQuery"));
+        }
+        if scope.kind == "assistantGuard" {
+            return assistant_guard(root, &status, cancel);
+        }
+        // The planner receives no file bodies, prior conversation or Action definitions.
+        let mut summary = project_header(root, &status);
+        let mut truncated = false;
+        for (area, files) in [
+            ("staged", &status.staged),
+            ("changes", &status.changes),
+            ("untracked", &status.untracked),
+            ("conflict", &status.conflicts),
+        ] {
+            for file in files.iter().take(PATH_LIMIT) {
+                truncated |= add_text(
+                    &mut summary,
+                    &format!("{area} {:?}\n", file.path),
+                    SUMMARY_LIMIT,
+                );
+            }
+            truncated |= files.len() > PATH_LIMIT;
+        }
+        return finish(summary, String::new(), truncated);
+    }
     if scope.kind == "commitDraft" {
         if !scope.items.is_empty()
             || !scope.paths.is_empty()
@@ -295,6 +326,11 @@ fn draft_fingerprint(
     status: &git::GitStatus,
     cancel: Option<&AtomicBool>,
 ) -> AppResult<Option<String>> {
+    // A worktree digest cannot identify a subset of staged files or hunks.
+    // Use the strict staged snapshot in that case and skip the working-file scan.
+    if !status.staged.is_empty() && (!status.changes.is_empty() || !status.untracked.is_empty()) {
+        return Ok(None);
+    }
     let paths = status
         .staged
         .iter()
@@ -303,6 +339,54 @@ fn draft_fingerprint(
         .flat_map(|file| std::iter::once(file.path.as_str()).chain(file.original_path.as_deref()))
         .filter(|path| !sensitive_path(path))
         .collect::<std::collections::BTreeSet<_>>();
+    working_digest(root, status, paths, cancel)
+}
+
+// Local only. The digest binds approval to file contents, including untracked
+// files and the index when an unstaged edit masks a staged change.
+fn assistant_guard(
+    root: &Path,
+    status: &git::GitStatus,
+    cancel: Option<&AtomicBool>,
+) -> AppResult<Context> {
+    let paths = status
+        .changes
+        .iter()
+        .chain(&status.untracked)
+        .chain(&status.conflicts)
+        .map(|file| file.path.as_str())
+        .collect();
+    let work = working_digest(root, status, paths, cancel)?
+        .ok_or_else(|| AppError::c("ai.targetChanged"))?;
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(status).map_err(|_| AppError::c("ai.targetChanged"))?);
+    hash.update(work);
+    if !status.staged.is_empty() || !status.conflicts.is_empty() {
+        let args = [
+            "diff",
+            "--cached",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--raw",
+            "--no-abbrev",
+            "-z",
+            "--",
+        ]
+        .map(String::from);
+        let (_, digest, _) = diff_snapshot(&root.to_string_lossy(), &args, cancel)?;
+        hash.update(digest);
+    }
+    let mut context = finish(String::new(), String::new(), false)?;
+    context.fingerprint = format!("{:x}", hash.finalize());
+    Ok(context)
+}
+
+fn working_digest(
+    root: &Path,
+    status: &git::GitStatus,
+    paths: std::collections::BTreeSet<&str>,
+    cancel: Option<&AtomicBool>,
+) -> AppResult<Option<String>> {
     if paths.len() > PATH_LIMIT {
         return Ok(None);
     }
@@ -953,6 +1037,58 @@ mod tests {
     }
 
     #[test]
+    fn assistant_approval_tracks_index_and_worktree_even_when_paths_and_status_match() {
+        let repo = crate::commands::git_test_repo::TestRepo::new();
+        repo.write("file", "base");
+        repo.commit("initial");
+        let key = || {
+            let context =
+                assistant_guard(&repo.root, &git::read_status(&repo.root).unwrap(), None).unwrap();
+            assert!(context.full.is_empty() && context.summary.is_empty());
+            context.fingerprint
+        };
+        repo.write("file", "one");
+        repo.git(&["add", "file"]);
+        repo.write("file", "working");
+        let previous = key();
+        assert_eq!(previous, key());
+        repo.write("file", "two");
+        repo.git(&["add", "file"]);
+        repo.write("file", "working");
+        assert_ne!(previous, key());
+        for path in ["file", "untracked"] {
+            repo.write(path, "abc");
+            let before = key();
+            repo.write(path, "def");
+            assert_ne!(before, key());
+        }
+    }
+
+    #[test]
+    fn partial_staging_never_reuses_a_whole_worktree_draft() {
+        let repo = crate::commands::git_test_repo::TestRepo::new();
+        repo.write("a", "base");
+        repo.write("b", "base");
+        repo.commit("base");
+        let key =
+            || draft_fingerprint(&repo.root, &git::read_status(&repo.root).unwrap(), None).unwrap();
+        repo.write("a", "first");
+        repo.write("b", "second");
+        let all = key();
+        assert!(all.is_some());
+        for path in ["a", "b"] {
+            repo.git(&["add", path]);
+            assert_eq!(key(), None);
+            repo.git(&["reset", "-q", "HEAD", "--", path]);
+            assert_eq!(key(), all);
+        }
+        repo.git(&["add", "a", "b"]);
+        assert_eq!(key(), all);
+        repo.write("new", "untracked");
+        assert_eq!(key(), None);
+    }
+
+    #[test]
     fn commit_draft_identity_survives_staging_without_ignoring_real_edits() {
         struct Fixture(std::path::PathBuf);
         impl Drop for Fixture {
@@ -997,14 +1133,22 @@ mod tests {
         run_git(&["add", "--", "tracked.txt", "new.txt"]);
         assert_eq!(identity(), pending);
         std::fs::write(root.join("tracked.txt"), "edited after staging").unwrap();
+        assert!(
+            draft_fingerprint(&root, &git::read_status(&root).unwrap(), None)
+                .unwrap()
+                .is_none()
+        );
+        run_git(&["reset", "-q", "HEAD", "--", "tracked.txt", "new.txt"]);
         let edited = identity();
         assert_ne!(edited, pending);
-        run_git(&["reset", "-q", "HEAD", "--", "tracked.txt", "new.txt"]);
+        run_git(&["add", "--", "tracked.txt", "new.txt"]);
         assert_eq!(identity(), edited);
+        run_git(&["reset", "-q", "HEAD", "--", "tracked.txt", "new.txt"]);
         std::fs::remove_file(root.join("tracked.txt")).unwrap();
         let deleted = identity();
         assert_ne!(deleted, edited);
         run_git(&["add", "-u", "--", "tracked.txt"]);
+        run_git(&["add", "--", "new.txt"]);
         assert_eq!(identity(), deleted);
     }
 

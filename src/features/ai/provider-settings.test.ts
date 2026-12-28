@@ -10,6 +10,38 @@ import { bindProviderSettings, renderProviderSettings } from './provider-setting
 import type { Key } from '../../i18n'
 
 const t = (key: Key) => key
+it.each(['default', 'provider'] as const)(
+  'does not retry a failed %s model test on a different model',
+  async (scope) => {
+    const host = document.createElement('div')
+    host.dataset.aiTestRow = ''
+    host.innerHTML = '<span data-ai-test-result></span><button>Test</button>'
+    document.body.append(host)
+    const test = host.querySelector('button')!
+    const route = {
+      agent: 'codex',
+      provider: scope === 'provider' ? 'custom' : '',
+      model: 'chosen',
+      effort: 'high',
+    }
+    const run = vi
+      .spyOn(aiApi, 'run')
+      .mockRejectedValueOnce(new Error('model unavailable'))
+      .mockResolvedValue({ text: 'OK', recovered: false })
+    try {
+      prepareConnectionTest(test, route, true, t, scope)
+      await runConnectionTest(test, route)
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(host.querySelector('span')?.textContent).toBe('model unavailable')
+      expect(test.disabled).toBe(false)
+    } finally {
+      host.remove()
+      invalidateConnectionTests()
+      vi.restoreAllMocks()
+    }
+  },
+)
+
 function field(root: HTMLElement, name: string) {
   return root.querySelector<HTMLInputElement>(`[data-provider-${name}]`)!
 }
@@ -168,6 +200,131 @@ it('tests an unsaved provider with only URL and key and leaves the model optiona
     vi.restoreAllMocks()
   }
 })
+
+it('tests the edited route and invalidates the result on further changes without updating saved models', async () => {
+  const settings = normalizeAi({
+    enabled: true,
+    agent: 'codex',
+    providers: [
+      { id: 'editing', agent: 'codex', baseUrl: 'https://example.invalid', models: ['old'] },
+    ],
+  })
+  const host = document.createElement('div')
+  host.innerHTML = renderProviderSettings(t)
+  document.body.append(host)
+  const run = vi.spyOn(aiApi, 'run').mockResolvedValue({ text: 'OK', recovered: false })
+  const models = vi.spyOn(aiApi, 'models').mockResolvedValue([])
+  const save = vi.fn(async () => true)
+  try {
+    bindProviderSettings(host, settings, save, t)(new Set(['codex', 'claude']))
+    const agents = host.querySelector<HTMLSelectElement>('[data-provider-agents]')!
+    agents.value = 'claude'
+    agents.dispatchEvent(new Event('change'))
+    const model = host.querySelector<HTMLInputElement>('[data-provider-model-list] input')!
+    model.value = 'edited;second'
+    model.dispatchEvent(new Event('input'))
+    const test = button(host, 'test')
+    const output = host.querySelector<HTMLElement>('[data-ai-test-result]')!
+    for (const name of ['key', 'url']) {
+      test.click()
+      await vi.waitFor(() => expect(output.dataset.status).toBe('success'))
+      expect(run.mock.calls.at(-1)![0].route).toMatchObject({
+        agent: 'claude',
+        model: 'edited',
+        provider: 'editing',
+      })
+      field(host, name).value = name === 'key' ? 'fixture-value' : 'https://next.invalid'
+      field(host, name).dispatchEvent(new Event('input'))
+      expect(output.textContent).toBe('')
+      expect(test.dataset.aiTestKey).not.toContain('fixture-value')
+    }
+    expect(models).not.toHaveBeenCalled()
+    expect(save).not.toHaveBeenCalled()
+  } finally {
+    host.remove()
+    invalidateConnectionTests()
+    vi.restoreAllMocks()
+  }
+})
+
+it.each(['switch', 'edit', 'dispose', 'unchanged'] as const)(
+  'limits a delayed provider catalog to its saved form after %s',
+  async (action) => {
+    const settings = normalizeAi({
+      enabled: true,
+      agent: 'codex',
+      provider: 'focused',
+      model: 'old',
+      providers: [
+        {
+          id: 'focused',
+          agent: 'claude',
+          agents: ['claude', 'codex'],
+          name: 'Active',
+          baseUrl: 'https://one.invalid',
+          models: ['old'],
+        },
+        {
+          id: 'other',
+          agent: 'codex',
+          name: 'Other',
+          baseUrl: 'https://two.invalid',
+          models: ['second'],
+        },
+      ],
+    })
+    const host = document.createElement('div')
+    host.innerHTML = renderProviderSettings(t)
+    document.body.append(host)
+    const run = vi.spyOn(aiApi, 'run').mockResolvedValue({ text: 'OK', recovered: false })
+    let finish!: () => void
+    const models = vi
+      .spyOn(aiApi, 'models')
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve([{ id: 'fresh', label: 'Fresh', efforts: [] }])
+          }),
+      )
+      .mockRejectedValue(new Error('timeout'))
+    const save = vi.fn(async (_next: Partial<AiPreferences>) => true)
+    try {
+      bindProviderSettings(host, settings, save, t)(new Set(['claude', 'codex']))
+      const tabs = host.querySelectorAll<HTMLButtonElement>('[data-provider-tabs] button')
+      tabs[0].click()
+      button(host, 'test').click()
+      await vi.waitFor(() => expect(models).toHaveBeenCalledOnce())
+      expect(run.mock.calls[0][0].route.agent).toBe('claude')
+      if (action === 'switch') tabs[1].click()
+      if (action === 'edit') {
+        field(host, 'name').value = 'Editing'
+        field(host, 'name').dispatchEvent(new Event('input'))
+      }
+      if (action === 'dispose') host.remove()
+      finish()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (action === 'unchanged') {
+        expect(save.mock.calls).toEqual([
+          [
+            {
+              providers: [
+                { ...settings.providers[0], models: ['old', 'fresh'] },
+                settings.providers[1],
+              ],
+            },
+          ],
+        ])
+      } else {
+        expect(models).toHaveBeenCalledOnce()
+        expect(save).not.toHaveBeenCalled()
+      }
+    } finally {
+      host.remove()
+      invalidateConnectionTests()
+      vi.restoreAllMocks()
+    }
+  },
+)
 
 it('keeps every configured provider accessible with full names and stable keyboard focus', () => {
   const providers = Array.from({ length: 12 }, (_, index) => ({

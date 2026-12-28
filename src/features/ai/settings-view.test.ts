@@ -115,3 +115,56 @@ it('uses the same local double-star asset as the default icon and the first-pain
   expect(aiMask(DEFAULT_PREFERENCES.ai.icon)).toBe(`url("${sparkles}")`)
   expect(aiMask('robot')).not.toBe(aiMask('sparkles'))
 })
+
+it('offers installed task models on expansion and resets one or all overrides without changing global settings', async () => {
+  const ai = {
+    ...DEFAULT_PREFERENCES.ai,
+    enabled: true,
+    agent: 'codex',
+    model: 'main',
+    taskRoutes: { risk: { agent: 'claude', model: 'deep' }, check: { effort: 'high' } },
+  }
+  const preferences = { ...DEFAULT_PREFERENCES, locale: 'zh-CN' as const, ai }
+  const root = document.createElement('div')
+  document.body.append(root)
+  publishAgents(
+    ['codex', 'claude', 'gemini'].map((id) => ({
+      id,
+      name: id,
+      version: '1',
+      installed: id !== 'gemini',
+      supported: true,
+    })),
+  )
+  const models = vi
+    .spyOn(aiApi, 'models')
+    .mockResolvedValue([{ id: 'deep', label: 'Deep', efforts: ['high'] }])
+  const save = vi.fn().mockResolvedValue(true)
+  try {
+    root.innerHTML = renderAiSettings(preferences)
+    bindAiSettings(root, preferences, save)
+    const details = root.querySelector<HTMLDetailsElement>('[data-task-models]')!
+    expect(details.open).toBe(false)
+    expect(details.querySelectorAll('[data-ai-task]')).toHaveLength(10)
+    await vi.waitFor(() => expect(models).toHaveBeenCalledTimes(1))
+    details.open = true
+    details.dispatchEvent(new Event('toggle'))
+    await vi.waitFor(() => expect(models).toHaveBeenCalledTimes(2))
+    const row = details.querySelector<HTMLElement>('[data-ai-task="risk"]')!
+    const agent = row.querySelector('select')!
+    expect(Array.from(agent.options, (option) => option.value)).toEqual(['', 'codex', 'claude'])
+    expect(agent.value).toBe('claude')
+    row.querySelector('button')!.click()
+    expect(save).toHaveBeenLastCalledWith({
+      ai: { ...ai, taskRoutes: { check: { effort: 'high' } } },
+    })
+    details.querySelector<HTMLButtonElement>('[data-reset-tasks]')!.click()
+    expect(save).toHaveBeenLastCalledWith({ ai: { ...ai, taskRoutes: {} } })
+    root.querySelector<HTMLButtonElement>('[data-ai-switch="assistantEnabled"]')!.click()
+    expect(save).toHaveBeenLastCalledWith({ ai: { ...ai, assistantEnabled: true } })
+  } finally {
+    root.remove()
+    models.mockRestore()
+    publishAgents([])
+  }
+})

@@ -17,6 +17,8 @@ The shell uses framework-free TypeScript and the OS WebView. React/React DOM/Zus
 
 The optional [AI integration](ai.md) uses installed external CLI processes. With AI disabled, startup
 and Git view loading stay within the existing budgets and perform no AI discovery or process work.
+
+Load the operations panel on demand. Keep only the current plan of up to six steps. Each approval checks at most 256 working files and 32 MiB locally. The planning request carries a bounded path summary. Task selectors share Agent catalogs and request additional catalogs only on expansion.
 With AI enabled, load UI and adapters on demand, use bounded event-driven context collection,
 cancel superseded draft tasks, enforce project ownership and global concurrency/queue limits,
 and release inactive views and owned processes. Measure the enabled/disabled application bundle,
@@ -42,7 +44,8 @@ cache writes.
 Up to three AI tasks can run across worktrees. A worktree serializes its own history operations,
 including across windows. Preflight snapshots are scoped to the window, worktree, request, scope
 and fingerprint. A bounded cancellation record covers the gap between preflight and execution.
-Cancellation wakes blocked pipe workers before joining them. A blocked draft retries on release,
+Cancellation wakes blocked pipe workers before joining them. A draft that reuses a suggestion releases its unused preflight snapshot. Partial staging skips
+the working-file digest and uses the staged snapshot. A blocked draft retries on release,
 without polling, and reuses an unchanged draft after a chat.
 
 Pre-commit review requests a short conclusion and grade for low-impact edits. Deeper checks target

@@ -49,6 +49,8 @@ focus; it introduces no runtime dependency.
 
 For AI settings, the [AI Agent specification](ai.md) owns the defaults and feature behavior. Add a dedicated
 AI section to Settings, using the existing preference schema/default and atomic persistence boundary.
+
+The collapsed task model section edits optional Agent, source, model and reasoning overrides for ten tasks. Missing overrides inherit the global selection. Project chat choices have priority for manual messages. Reset one task or all known tasks without removing future task keys. AI operations have an independent switch that defaults off.
 AI is off by default. After enabling AI is saved, the local Agent scan starts automatically. Repainting AI settings preserves the scroll position, focused control, expanded prompts and cached Agent rows. The independently enabled MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) switch sits immediately below AI. It controls the local companion, including Git and update feedback, gestures and idle greetings. Double-clicking MeiMei changes the expression and refreshes the active repository before Fetch, regardless of the AI switch. Agent, model and reasoning are the first selectors after enabling AI. Project and status-bar AI controls require a detected installed supported selected Agent. The enable switch has a help tooltip explaining installation and redetection. Context retention is 3 days by default, with 1, 3, 5, 7 and 15 day choices. Automatic
 commit suggestions and the status-bar AI entry use switches. Gold Rose is the default AI accent,
 with five presets and a custom solid/gradient color field under the [design rules](../DESIGN.md). Five fixed AI icon choices follow that accent.
@@ -64,8 +66,10 @@ Provider testing accepts only name, URL and credential, uses the Agent's default
 model IDs are entered, and normalizes semicolon-separated model IDs with deduplication. Compatible
 Agents can be selected together for one provider while each project route still chooses one active
 Agent. Local Agent redetection is a right-aligned primary action with an in-progress state.
-Keep credentials write-only and allow explicit clearing. The provider test uses its saved Agent,
-model and endpoint independently of the global default test. Both tests display muted progress,
+Keep credentials write-only and allow explicit clearing. The provider test uses the current form’s Agent,
+model and endpoint independently of the global default test. Only an empty model selection uses
+the default. After a saved provider passes, merge model IDs from its own endpoint while the
+same form remains unchanged. A temporary catalog failure preserves the configured adapters. Both tests display muted progress,
 green success and red failure, disable competing tests while pending and retain results through a
 settings rerender.
 Group the model selector by the installed Agent's own model source and each enabled GitGT

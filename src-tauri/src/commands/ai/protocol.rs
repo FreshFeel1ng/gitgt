@@ -612,6 +612,13 @@ fn acp(
             return Ok(());
         }
         if data["method"] == "session/update" {
+            // Older adapters omit the ID on this dedicated process.
+            if data["params"]
+                .get("sessionId")
+                .is_some_and(|id| id != &turn.result.session)
+            {
+                continue;
+            }
             let update = &data["params"]["update"];
             if update["sessionUpdate"] == "agent_message_chunk" {
                 if let Some(text) = update["content"]["text"].as_str() {
@@ -998,7 +1005,10 @@ read -r line
 printf '%s\n' '{"method":"session/request_permission","id":9,"params":{}}'
 read -r response
 case "$response" in *cancelled*) ;; *) exit 1 ;; esac
-printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"ok"}}}}' '{"id":6,"result":{"stopReason":"end_turn"}}'"#;
+printf '%s\n' '{"method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"unrelated"}}}}'
+printf '%s\n' '{"method":"session/update","params":{"sessionId":"other","update":{"sessionUpdate":"usage_update","used":9000,"size":10000}}}'
+printf '%s\n' '{"method":"session/update","params":{"sessionId":"test","update":{"sessionUpdate":"agent_message_chunk","content":{"text":"o"}}}}'
+printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"k"}}}}' '{"id":6,"result":{"stopReason":"end_turn"}}'"#;
         let mut command = crate::proc::command("/bin/sh");
         command.args(["-c", script]);
         let cancel = AtomicBool::new(false);
@@ -1020,5 +1030,6 @@ printf '%s\n' '{"method":"session/update","params":{"update":{"sessionUpdate":"a
         .unwrap();
         assert_eq!(turn.result.session, "test");
         assert_eq!(turn.result.text, "ok");
+        assert!(turn.result.context.is_none());
     }
 }

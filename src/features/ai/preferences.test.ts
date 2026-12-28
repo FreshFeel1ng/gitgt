@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest'
 import {
   accessibleAiGradient,
   AI_PRESETS,
+  AI_TASKS,
+  aiRoute,
+  taskRoute,
   AI_CONTEXT_DAYS,
   AI_ICONS,
   DEFAULT_AI,
@@ -163,4 +166,47 @@ it('checks AI label, dialog title and caption contrast for every shipped palette
       }
     }
   }
+})
+
+it('inherits the global model per task and keeps explicit sources independent of global changes', () => {
+  const defaults = normalizeAi({
+    agent: 'codex',
+    model: 'main',
+    provider: 'custom',
+    effort: 'medium',
+  })
+  expect(defaults.assistantEnabled).toBe(false)
+  expect(AI_TASKS).toHaveLength(10)
+  for (const task of AI_TASKS) expect(taskRoute(defaults, task)).toEqual(aiRoute(defaults))
+  const settings = normalizeAi({
+    ...defaults,
+    taskRoutes: {
+      risk: { effort: 'high' },
+      commitDraft: { agent: 'claude', model: 'light' },
+      assistant: { agent: 'codex' },
+      compare: { agent: 'codex', provider: 'gone', model: 'deep' },
+      future: { field: true },
+    },
+  })
+  expect(taskRoute(settings, 'risk')).toEqual({ ...aiRoute(defaults), effort: 'high' })
+  expect(taskRoute(settings, 'commitDraft')).toEqual({
+    agent: 'claude',
+    model: 'light',
+    provider: '',
+    effort: '',
+  })
+  expect(taskRoute(settings, 'assistant')).toEqual({
+    agent: 'codex',
+    model: '',
+    provider: '',
+    effort: '',
+  })
+  expect(taskRoute({ ...settings, agent: 'claude' }, 'compare')).toEqual({
+    agent: 'codex',
+    model: 'deep',
+    provider: 'gone',
+    effort: '',
+  })
+  expect(normalizeAi(settings).taskRoutes).toEqual(settings.taskRoutes)
+  expect(settings.taskRoutes).toMatchObject({ future: { field: true } })
 })

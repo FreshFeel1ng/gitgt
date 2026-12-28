@@ -39,7 +39,7 @@ import {
   type GitCleanupKind,
 } from './lib/ipc'
 import { useWorkspace } from './store/workspace'
-import { useGit, branchMutation } from './store/git'
+import { useGit, branchMutation, checkoutBranch } from './store/git'
 import { useTaskStore } from './store/tasks'
 import { useUi } from './store/ui'
 import { useT, useLocale } from './i18n'
@@ -1107,15 +1107,7 @@ export function GitWorkspace({
       }))
     )
       return
-    const changed = await branchMutation(
-      root,
-      'checkout',
-      () => api.gitCheckout(root, branch.name, branch.kind),
-      true,
-      true,
-      undefined,
-      { condition: 'CHECKOUT' },
-    )
+    const changed = await checkoutBranch(root, branch)
     if (changed && !fromSidebar) setBranchPicker(null)
   }
   const branchItems = (branch: GitBranch, fromSidebar = false): MenuItem[] =>
@@ -1775,7 +1767,16 @@ export function GitWorkspace({
       <div className="relative flex h-6 shrink-0 items-center gap-3 border-t border-line-soft bg-panel pl-3 pr-1 text-2xs text-muted">
         {aiEnabled && (
           <Suspense fallback={null}>
-            <AiHost key={root} root={root} name={name} />
+            <AiHost
+              key={root}
+              root={root}
+              name={name}
+              navigation={{
+                open: run,
+                branch: focusBranch,
+                integrate: (kind, branch, current) => setWorkflow({ kind, root, current, branch }),
+              }}
+            />
           </Suspense>
         )}
         <button

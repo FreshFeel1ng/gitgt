@@ -1,3 +1,4 @@
+import { defaultFetchRemote } from '../lib/gitFetch'
 import { useEffect, useRef, useState } from 'react'
 import { api, errorCode, type GitPreferences, type GitRepositoryRefs } from '../lib/ipc'
 import { useT } from '../i18n'
@@ -28,15 +29,7 @@ export default function GitFetchDialog({ root, onClose }: { root: string; onClos
         if (disposed) return
         setData(refs)
         setOptions(preferences)
-        const upstream = refs.refs.find(
-          (ref) => ref.kind === 'local' && ref.name === refs.current,
-        )?.upstream
-        setRemote(
-          refs.remotes.find((item) => upstream?.startsWith(`${item.name}/`))?.name ??
-            refs.remotes.find((item) => item.name === 'origin')?.name ??
-            refs.remotes[0]?.name ??
-            '',
-        )
+        setRemote(defaultFetchRemote(refs))
       })
       .catch((error) => {
         if (!disposed && errorCode(error) !== 'git.readCancelled') reportGitError(error, root)

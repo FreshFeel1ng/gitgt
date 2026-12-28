@@ -90,6 +90,7 @@ export function bindProviderSettings(
   const clearKey = form.querySelector<HTMLButtonElement>('[data-provider-clear-key]')!
   let edited: AiProvider | undefined
   let busy = false
+  let draftId = ''
   const providerButtons = new Map<string, HTMLButtonElement>()
   const getModels = () => [
     ...new Set(
@@ -99,8 +100,11 @@ export function bindProviderSettings(
     ),
   ]
   const getAgents = () => {
-    const selected = Array.from(agents.selectedOptions, (option) => option.value)
-    return selected.length ? selected : [edited?.agent ?? settings.agent].filter(Boolean)
+    const selected = new Set(Array.from(agents.selectedOptions, (option) => option.value))
+    if (!selected.size) return [edited?.agent ?? settings.agent].filter(Boolean)
+    // Preserve the configured primary even when it is not first in the select.
+    const retained = (edited?.agents ?? []).filter((agent) => selected.delete(agent))
+    return [...retained, ...selected]
   }
   const savedProvider = () => settings.providers.find((provider) => provider.id === edited?.id)
   const draft = (): AiProvider | undefined =>
@@ -120,14 +124,14 @@ export function bindProviderSettings(
         key.value.trim()),
     )
   const testRoute = (): AiRoute => {
-    const saved = savedProvider()
+    const current = draft()
     return {
-      agent: saved?.agent ?? getAgents()[0] ?? '',
+      agent: current?.agent ?? '',
       provider: edited?.id ?? '',
       model:
-        saved?.models.includes(settings.model) && settings.provider === saved.id
+        current?.models.includes(settings.model) && settings.provider === current.id
           ? settings.model
-          : (saved?.models[0] ?? getModels()[0] ?? ''),
+          : (current?.models[0] ?? ''),
       effort: '',
     }
   }
@@ -166,11 +170,17 @@ export function bindProviderSettings(
     testButton.dataset.tip = route.model ? `${t('测试')} · ${route.model}` : t('测试')
     prepareConnectionTest(
       testButton,
-      unsaved ? { ...route, model: '' } : route,
+      route,
       Boolean(!busy && url.value.trim() && (saved || key.value.trim() || localhost)),
       t,
       'provider',
+      unsaved ? draftId : '',
     )
+  }
+  const editedFields = () => {
+    // Distinguish edits even when only the write-only key changed.
+    draftId = crypto.randomUUID()
+    updateControls()
   }
   const addModel = (value = '') => {
     if (models.childElementCount >= MAX_MODELS) return
@@ -182,7 +192,7 @@ export function bindProviderSettings(
     input.setAttribute('aria-label', t('模型 ID'))
     input.maxLength = 200
     input.value = value
-    input.addEventListener('input', updateControls)
+    input.addEventListener('input', editedFields)
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.className = 'icon-button ai-provider-remove-model'
@@ -191,7 +201,7 @@ export function bindProviderSettings(
     remove.innerHTML = icon('close', 13)
     remove.addEventListener('click', () => {
       line.remove()
-      updateControls()
+      editedFields()
     })
     line.append(input, remove)
     models.append(line)
@@ -261,8 +271,8 @@ export function bindProviderSettings(
     open = section.open
     revealSelectedProvider()
   })
-  for (const input of [name, url, key]) input.addEventListener('input', updateControls)
-  agents.addEventListener('change', updateControls)
+  for (const input of [name, url, key]) input.addEventListener('input', editedFields)
+  agents.addEventListener('change', editedFields)
   addButton.addEventListener('click', () => {
     open = true
     const defaultAgent = Object.hasOwn(compatibleAgents, settings.agent) ? settings.agent : 'codex'
@@ -336,14 +346,10 @@ export function bindProviderSettings(
       selectedId = next.id
       open = true
       invalidateConnectionTests()
-      const invalid =
-        settings.provider === next.id &&
-        (settings.agent !== next.agent || !next.models.includes(settings.model))
       const ok = await save({
         providers: previous
           ? settings.providers.map((provider) => (provider.id === next.id ? replacement : provider))
           : [...settings.providers, replacement],
-        ...(invalid ? { provider: '', model: '', effort: '' } : {}),
       })
       if (!ok && !previous && secret) await aiApi.secret(next.id, '').catch(() => {})
       if (!ok) setAiResult(feedback, 'error', t('保存失败'))
@@ -375,58 +381,57 @@ export function bindProviderSettings(
       updateControls()
     }
   })
-  const refreshCapabilities = async () => {
-    const saved = savedProvider()
-    if (!saved) return
+  const refreshCapabilities = async (saved: AiProvider, revision: string) => {
+    const current = () =>
+      panel.isConnected && !busy && saved === savedProvider() && revision === draftId && !dirty()
     const candidates = saved.agents?.length ? saved.agents : [saved.agent]
-    const supported: string[] = []
     const discoveredModels: string[] = []
+    const unsupported = new Set<string>()
     for (const agent of candidates) {
+      if (!current()) return
       try {
         const catalog = await aiApi.models({
           agent,
           provider: saved.id,
-          model: '',
+          model: saved.models[0] ?? '',
           effort: '',
         })
-        supported.push(agent)
         discoveredModels.push(...catalog.map((model) => model.id).filter(Boolean))
-      } catch {
-        // A provider can pass the actual request test while model discovery is
-        // unavailable on an older adapter. Keep that agent until it fails a
-        // real request instead of removing a valid legacy configuration.
+      } catch (error) {
+        // A temporary discovery failure says nothing about adapter compatibility.
+        if (
+          error &&
+          typeof error === 'object' &&
+          'code' in error &&
+          error.code === 'ai.providerUnsupported'
+        )
+          unsupported.add(agent)
       }
     }
+    if (!current()) return
+    const supported = candidates.filter((agent) => !unsupported.has(agent))
     if (!supported.length) return
     const models = [...new Set([...saved.models, ...discoveredModels])].slice(0, MAX_MODELS)
-    const agent = supported.includes(saved.agent) ? saved.agent : supported[0]
-    const changed =
-      JSON.stringify(supported) !== JSON.stringify(candidates) ||
-      JSON.stringify(models) !== JSON.stringify(saved.models) ||
-      agent !== saved.agent
-    if (!changed) return
-    const replacement = { ...saved, agent, agents: supported, models }
-    onNotice?.('success', t('供应商能力已更新'))
+    if (!unsupported.size && models.length === saved.models.length) return
+    const replacement = { ...saved, agent: supported[0], agents: supported, models }
     const ok = await save({
       providers: settings.providers.map((provider) =>
         provider.id === saved.id ? replacement : provider,
       ),
-      ...(settings.provider === saved.id && settings.agent !== agent
-        ? {
-            agent,
-            provider: saved.id,
-            model: models.includes(settings.model) ? settings.model : '',
-          }
+      ...(settings.provider === saved.id && unsupported.has(settings.agent)
+        ? { agent: replacement.agent, effort: '' }
         : {}),
     })
-    if (ok) edited = replacement
+    if (ok) onNotice?.('success', t('供应商能力已更新'))
     else onNotice?.('error', t('保存失败'))
   }
-  testButton.addEventListener(
-    'click',
-    () =>
-      void runConnectionTest(testButton, testRoute(), refreshCapabilities, testProviderConfig()),
-  )
+  testButton.addEventListener('click', () => {
+    const saved = savedProvider()
+    const config = testProviderConfig()
+    const revision = draftId
+    const refresh = saved && !config ? () => refreshCapabilities(saved, revision) : undefined
+    void runConnectionTest(testButton, testRoute(), refresh, config)
+  })
   renderTabs()
   selectProvider(
     settings.providers.find((provider) => provider.id === selectedId) ??

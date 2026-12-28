@@ -6,6 +6,8 @@ generation. These entry points reuse the Git domain's existing scope selection, 
 state, native validation, write serialization, confirmation and refresh behavior. The AI specification
 defines the request scope, draft validity, result routing and fallback rules.
 
+The opt-in AI operations panel validates a bounded plan before dispatch. Confirm each index, local branch, Fetch or Stash write against a fresh repository snapshot. Stash applies by object ID and keeps the entry. Existing hooks, triggers, write serialization and refresh rules apply. A failed step stops the plan and leaves prior changes in place. Commit, Pull, Push, Merge and Rebase open existing controls. Cherry-pick locates the commit for manual action.
+
 Double-clicking MeiMei in a repository starts an explicit refresh followed by Fetch, independently
 of AI availability. Repeated gestures share the running operation. The workspace rechecks the
 active repository before Fetch, so leaving the project during refresh cannot initiate a stale Fetch.

@@ -11,6 +11,14 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI operations and task models
+
+Frontend tests with simulated Agent and Git responses exercise plan rejection, route inheritance,
+settings reset, project switching, cancellation, failed writes, risk stops and manual commit handoff.
+Native tests exercise task and scope validation and use a disposable Git repository to distinguish
+same-path edits, untracked changes and changed index contents. Live model, desktop interaction and
+cross-platform acceptance of these additions remain separate.
+
 ## MeiMei interaction and motion
 
 Frontend tests exercise single and double clicks with AI enabled and disabled, long presses,
@@ -21,6 +29,15 @@ chat. The interrupted exit did not dispose the reopened character. Activation, e
 preserved the sampled position and opacity at the handoff. Across two runs including footer
 walking, median animation frame callback intervals were 13 ms, with 95th percentiles of 15 and
 14 ms and maxima of 72 and 26 ms. These are local callback samples from a focused window.
+
+## AI drafts, retries and provider isolation
+
+On Apple Silicon macOS, isolated Git fixtures exercised partial staging across files, staged files
+with further edits and untracked files. A local HTTP fixture checked model discovery for Codex,
+Claude and OpenCode without a real account. Simulated ACP updates checked session isolation.
+Frontend tests used mocked IPC for connection failures, provider edits during discovery, retries,
+queued attachments, stopping before paint and draft cleanup. These checks do not exercise live
+model providers or native Windows behavior.
 
 ## AI branch comparison and check labels
 

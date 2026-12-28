@@ -1,5 +1,12 @@
 # Unreleased
 
+- Select an Agent, model source and reasoning effort for each of ten AI tasks. Existing settings remain the default.
+- Opt into AI operations for repository queries, navigation and step-by-step confirmed Git writes. Stop on changed targets, failures or high risk. Keep commits and pushes manual.
+
+- Check commit suggestions against the staged patch when only part of a change is staged. Release unused draft snapshots and idle listeners.
+- Keep retries on their original task or project settings, isolate queued attachments and ACP replies, and retain pending text on stop.
+- Test the selected model without a silent fallback. Refresh saved provider models from their own endpoint and ignore stale form results.
+
 - Double-click MeiMei to change expression, refresh and fetch with AI on or off. Smooth interrupted hops, entrances and exits.
 
 - Rename AI results and suggestions to AI check. Compare only committed branch differences and report identical content locally.

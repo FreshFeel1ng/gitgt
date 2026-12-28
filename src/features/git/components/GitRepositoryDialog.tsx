@@ -14,7 +14,7 @@ import { api, errorCode, type GitRepositoryRef, type GitRepositoryRefs } from '.
 import { useT, useLocale } from '../i18n'
 import { useAiAvailable, aiLabel, attachAi, reviewAi } from '../../ai/entry'
 import { useBranchPages } from '../lib/useBranchPages'
-import { branchMutation, useGit, pushSelection } from '../store/git'
+import { branchMutation, useGit, pushSelection, checkoutBranch } from '../store/git'
 import { useUi } from '../store/ui'
 import { reportGitError } from '../lib/gitErrors'
 import { copyText } from '../lib/clipboard'
@@ -142,17 +142,7 @@ export function GitRepositoryDialog({
       !(await useUi.getState().confirm({ title: t('git.checkoutBranch'), message: ref.name }))
     )
       return
-    if (
-      await branchMutation(
-        root,
-        'checkout',
-        () => api.gitCheckout(root, ref.name, ref.kind),
-        true,
-        true,
-        undefined,
-        { condition: 'CHECKOUT' },
-      )
-    ) {
+    if (await checkoutBranch(root, ref)) {
       onChanged()
       onClose()
     }

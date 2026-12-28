@@ -24,3 +24,30 @@ export function reviewOutput(review: AiTask['review']) {
   format.push('Use Risk: HIGH or Risk: CRITICAL only for substantiated high or critical impact.')
   return format.join('\n')
 }
+
+export function reviewMetadata(text: string) {
+  const lines = text.split(/\r?\n/)
+  let fenced = false
+  const metadata = lines.map((line) => {
+    if (/^\s*`{3}/.test(line)) fenced = !fenced
+    return fenced ? '' : line
+  })
+  const summaryIndex = metadata.findIndex((line) => /^\s*(summary|总结|结论)\s*[:：]/i.test(line))
+  const scoreIndex = metadata.findIndex((line) =>
+    /^\s*(score|评分)\s*[:：]\s*\d{1,3}\s*$/i.test(line),
+  )
+  const riskIndices = new Set<number>()
+  let riskLevel = 0
+  for (const [index, line] of metadata.entries()) {
+    const level = line.match(/^\s*risklevel\s*[:：]\s*([1-5])\s*$/i)
+    const signal = line.match(/^\s*risk\s*[:：]\s*(high|critical)\s*$/i)
+    if (level || signal || /^\s*risklabel\s*[:：]/i.test(line)) riskIndices.add(index)
+    const grade = line.match(/^\s*risklabel\s*[:：]\s*([1-5])\b/i)
+    if (grade && Number(grade[1]) >= 4) riskLevel = Math.max(riskLevel, Number(grade[1]))
+    if (level) riskLevel = Math.max(riskLevel, Number(level[1]))
+    if (signal) riskLevel = Math.max(riskLevel, signal[1].toLowerCase() === 'critical' ? 5 : 4)
+    if (/^\s*严重风险[：:]/.test(line)) riskLevel = 5
+    else if (/^\s*高风险[：:]/.test(line)) riskLevel = Math.max(riskLevel, 4)
+  }
+  return { lines, summaryIndex, scoreIndex, riskIndices, riskLevel }
+}

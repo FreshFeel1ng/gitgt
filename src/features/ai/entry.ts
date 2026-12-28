@@ -1,6 +1,7 @@
 import type { AiScope, AiReply, AiContext, AiBehaviorKind } from './api'
 import { translate, type Key } from '../../i18n'
 import type { Locale } from '../../shared/locale'
+import type { AiTaskKind } from './preferences'
 import { useSyncExternalStore } from 'react'
 import { detectedAgents, isAiAvailable, subscribeAgents } from './availability'
 import { useSettings } from '../git/store/settings'
@@ -12,6 +13,7 @@ export function useAiAvailable() {
 }
 
 export type AiTask = {
+  task?: AiTaskKind
   label: string
   scope: AiScope
   prompt: string
@@ -21,6 +23,21 @@ export type AiTask = {
   conversation?: boolean
   carryHistory?: boolean
   review?: 'risk' | 'compare' | 'check' | 'excerpt'
+}
+export function taskKind(task: AiTask): AiTaskKind {
+  if (task.task) return task.task
+  if (task.review && task.review !== 'excerpt') return task.review
+  switch (task.scope.kind) {
+    case 'chat':
+    case 'error':
+    case 'conflict':
+    case 'action':
+    case 'commitDraft':
+    case 'assistant':
+      return task.scope.kind
+    default:
+      return 'summary'
+  }
 }
 const pendingBehaviors = new Map<string, Promise<void>>()
 /** Only observed UI/write outcomes are recorded. Git operations never wait for AI persistence. */
@@ -71,35 +88,43 @@ const background = new Map<string, string>()
 const foreground = new Map<string, { id: string; kind: AiScope['kind'] }>()
 export const AI_ATTACH_EVENT = 'gitgt:ai-attach'
 export const AI_BUSY_EVENT = 'gitgt:ai-busy'
+function setAttachments(root: string, items: AiAttachment[]) {
+  if (items.length) {
+    attachments.set(root, items.slice(-32))
+    while (attachments.size > 32) attachments.delete(attachments.keys().next().value!)
+  } else attachments.delete(root)
+  window.dispatchEvent(new CustomEvent(AI_ATTACH_EVENT, { detail: root }))
+}
 export function attachAi(root: string, scope: AiScope, label: string) {
   const current = attachments.get(root) ?? []
   const key = JSON.stringify(scope)
   if (!current.some((item) => JSON.stringify(item.scope) === key)) {
-    attachments.set(root, [...current, { scope, label: label.slice(0, 2048) }].slice(-32))
-    while (attachments.size > 32) attachments.delete(attachments.keys().next().value!)
+    setAttachments(root, [...current, { scope, label: label.slice(0, 2048) }])
   }
   openAi(root)
-  window.dispatchEvent(new CustomEvent(AI_ATTACH_EVENT, { detail: root }))
 }
 export function aiAttachments(root: string) {
   return attachments.get(root) ?? []
 }
 export function removeAiAttachment(root: string, index: number) {
-  const current = aiAttachments(root).filter((_, i) => i !== index)
-  if (current.length) attachments.set(root, current)
-  else attachments.delete(root)
-  window.dispatchEvent(new CustomEvent(AI_ATTACH_EVENT, { detail: root }))
+  setAttachments(
+    root,
+    aiAttachments(root).filter((_, i) => i !== index),
+  )
 }
 export function consumeAiAttachments(root: string, sent: readonly AiAttachment[]) {
-  const keys = new Set(sent.map((item) => JSON.stringify(item.scope)))
-  const remaining = aiAttachments(root).filter((item) => !keys.has(JSON.stringify(item.scope)))
-  if (remaining.length) attachments.set(root, remaining)
-  else attachments.delete(root)
-  window.dispatchEvent(new CustomEvent(AI_ATTACH_EVENT, { detail: root }))
+  if (!sent.length) return
+  setAttachments(
+    root,
+    aiAttachments(root).filter((item) => !sent.includes(item)),
+  )
+}
+export function restoreAiAttachments(root: string, sent: AiAttachment[]) {
+  if (!sent.length || attachments.has(root)) return
+  setAttachments(root, sent)
 }
 export function clearAiAttachments(root: string) {
-  attachments.delete(root)
-  window.dispatchEvent(new CustomEvent(AI_ATTACH_EVENT, { detail: root }))
+  setAttachments(root, [])
 }
 export function setAiBackground(root: string, id: string, running: boolean) {
   if (running) background.set(root, id)
@@ -178,6 +203,9 @@ function reviewTarget(scope: AiScope): string {
 }
 
 export function reviewAi(root: string, scope: AiScope, label: string, review?: 'risk' | 'compare') {
+  openAi(root, reviewTask(scope, label, review))
+}
+export function reviewTask(scope: AiScope, label: string, review?: 'risk' | 'compare'): AiTask {
   const target = reviewTarget(scope)
   const prompt =
     review === 'risk'
@@ -185,7 +213,7 @@ export function reviewAi(root: string, scope: AiScope, label: string, review?: '
       : review === 'compare'
         ? `对比当前分支与 ${target}，只说明两端实际差异及其影响。按功能合并重复变化，跳过共同内容和无关历史。独有提交只作背景，优先报告有依据的合并风险。差异很小时用一句话说明。`
         : `总结${target}，说明改动目的、主要变化和实际影响，合并重复改动。以差异为准，必要时引用文件或提交。`
-  openAi(root, { label, scope, review, prompt: `${prompt}只读分析，不执行修改。` })
+  return { label, scope, review, prompt: `${prompt}只读分析，不执行修改。` }
 }
 
 export function explainAiExcerpt(root: string, scope: AiScope, label: string, selection: string) {

@@ -1,5 +1,7 @@
 import {
   memo,
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -29,7 +31,14 @@ import {
   type AgentInfo,
 } from './api'
 import { errorText, type GitStatus } from '../git/lib/ipc'
-import { accessibleAiGradient, AI_AGENTS, aiRoute, normalizeAi, type AiRoute } from './preferences'
+import {
+  accessibleAiGradient,
+  AI_AGENTS,
+  aiRoute,
+  normalizeAi,
+  taskRoute,
+  type AiRoute,
+} from './preferences'
 import {
   AI_EVENT,
   AI_ATTACH_EVENT,
@@ -38,6 +47,7 @@ import {
   aiBackground,
   setAiForeground,
   consumeAiAttachments,
+  restoreAiAttachments,
   clearAiAttachments,
   useAiActionDraft,
   clearAiActionDraft,
@@ -47,10 +57,12 @@ import {
   aiLabel,
   locateAiFile,
   takeAiTask,
+  taskKind,
   openAi,
+  type AiAttachment,
   type AiTask,
 } from './entry'
-import { reviewOutput } from './review-prompts'
+import { reviewOutput, reviewMetadata } from './review-prompts'
 import { aiAttachmentTone } from './attachment-tone'
 import { AiMascot, useMotionReduced } from './AiMascot'
 import { motionReduced, playAiActivation, playMascotPoke } from './motion'
@@ -67,16 +79,33 @@ import { useGit } from '../git/store/git'
 import { renderReleaseNotes } from '../../shared/release-markdown'
 import './ai.css'
 
+import type { AssistantNavigation } from './assistant'
+const AssistantPanel = lazy(() => import('./AssistantPanel'))
 const AI_PICKER_LAYER = 240
 type QueuedTask = AiTask & { refreshDraft?: () => AiTask | null }
+type ComposerDraft = { prompt: string; quote: string; attachments: AiAttachment[] }
 const EMPTY: AiHistory = { messages: [], usage: [] }
 const remembered = new Map<string, AiRoute>()
+function rememberRoute(root: string, route: AiRoute) {
+  remembered.delete(root)
+  remembered.set(root, route)
+  while (remembered.size > 64) remembered.delete(remembered.keys().next().value!)
+}
 const formatAiDuration = (seconds: number) => {
   const minutes = Math.floor(seconds / 60)
   const remainder = seconds % 60
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`
 }
-export default function AiHost({ root, name }: { root: string; name: string }) {
+export default function AiHost({
+  root,
+  name,
+  navigation,
+}: {
+  root: string
+  name: string
+  navigation?: AssistantNavigation
+}) {
+  const [assistant, setAssistant] = useState(false)
   const settings = useSettings((state) => state.ai)
   const locale = useSettings((state) => state.locale)
   const t = (key: Parameters<typeof aiLabel>[1]) => aiLabel(locale, key)
@@ -102,9 +131,15 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   const waiting = Boolean(active && !stream)
   const [taskLabel, setTaskLabel] = useState('')
   const [error, setError] = useState('')
-  const [failedTask, setFailedTask] = useState<AiTask | null>(null)
+  const [failedTask, setFailedTask] = useState<{
+    task: AiTask
+    manual: boolean
+    draft?: ComposerDraft
+  } | null>(null)
   const [notice, setNotice] = useState('')
-  const [route, setRoute] = useState<AiRoute>(() => remembered.get(root) ?? aiRoute(settings))
+  const [route, setRoute] = useState<AiRoute>(
+    () => remembered.get(root) ?? taskRoute(settings, 'chat'),
+  )
   const [catalog, setCatalog] = useState<AgentModel[]>([])
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [attachments, setAttachments] = useState(() => aiAttachments(root))
@@ -132,10 +167,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   const queueTimer = useRef<number | undefined>(undefined)
   const pendingStream = useRef('')
   const streamFrame = useRef(0)
-  const stopStreamFrame = () => {
+  const stopStreamFrame = (keepPending = false) => {
     if (streamFrame.current) cancelAnimationFrame(streamFrame.current)
     streamFrame.current = 0
+    const chunk = pendingStream.current
     pendingStream.current = ''
+    if (keepPending && chunk) setStream((current) => current + chunk)
   }
   const alive = useRef(true)
   const flushStream = () => {
@@ -178,6 +215,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   const closingRef = useRef(false)
   const flight = useRef<(() => void) | undefined>(undefined)
   const closeBubble = () => {
+    setAssistant(false)
     flight.current?.()
     if (closingRef.current) return
     if (motionReduced()) {
@@ -211,7 +249,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
             const restored = aiRoute(
               normalizeAi({ ...currentSettings.current, ...value.selection }),
             )
-            remembered.set(root, restored)
+            rememberRoute(root, restored)
             setRoute(restored)
           }
           return true
@@ -247,9 +285,10 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       throw error
     }
   }
-  const run = async (task: AiTask, manual = false) => {
+  const run = async (task: AiTask, manual = false, draft?: ComposerDraft) => {
     const config = currentSettings.current
-    const chosenRoute = manual ? lastRoute.current : aiRoute(config)
+    const kind = taskKind(task)
+    const chosenRoute = manual ? lastRoute.current : taskRoute(config, kind)
     if (!chosenRoute.agent) {
       setError(t('选择 Agent'))
       return
@@ -357,6 +396,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           id,
           root,
           route: chosenRoute,
+          task: manual ? 'chat' : kind,
+          inheritChat: manual && !remembered.has(root),
           scope: task.scope,
           prompt:
             partial && (reviewing || task.scope.kind === 'conflict')
@@ -450,11 +491,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       if (alive.current && taskId.current === id) {
         window.dispatchEvent(new CustomEvent('gitgt:operation-error', { detail: root }))
         setError(errorMessage(error, errorText))
-        setFailedTask(task)
+        setFailedTask({ task, manual, draft })
         if (task.scope.kind === 'action') load()
       }
     } finally {
-      if (taskId.current === id) stopStreamFrame()
+      if (taskId.current === id) stopStreamFrame(true)
       setAiForeground(root, id, null)
       if (alive.current && taskId.current === id) {
         taskId.current = ''
@@ -490,6 +531,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     flight.current?.()
     const task = takeAiTask(root)
     if (task === undefined) return
+    setAssistant(false)
     showBubble()
     if (task) {
       if (task.scope.kind !== 'action') clearAiActionDraft(root)
@@ -569,8 +611,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root])
   useEffect(() => {
+    if (!settings.assistantEnabled) setAssistant(false)
+  }, [settings.assistantEnabled])
+  useEffect(() => {
     if (!remembered.has(root)) {
-      const next = aiRoute(settings)
+      const next = taskRoute(settings, 'chat')
       if (JSON.stringify(next) !== JSON.stringify(route)) {
         setRoute(next)
         remembered.delete(root)
@@ -619,13 +664,6 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         if (!active) return
         const installed = items.filter((item) => item.installed && item.supported)
         setAgents(installed)
-        if (!installed.some((item) => item.id === lastRoute.current.agent)) {
-          const fallback = aiRoute(currentSettings.current)
-          if (installed.some((item) => item.id === fallback.agent)) {
-            remembered.set(root, fallback)
-            setRoute(fallback)
-          }
-        }
       })
       .catch(() => {})
     void discoverModels({ ...settings, ...route })
@@ -662,13 +700,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   }, [waiting, open, foreground, modalPending, closing])
   const choose = (patch: Partial<AiRoute>) => {
     const next = { ...route, ...patch }
-    remembered.set(root, next)
-    while (remembered.size > 64) remembered.delete(remembered.keys().next().value!)
+    rememberRoute(root, next)
     setRoute(next)
   }
   const stop = () => {
     window.clearTimeout(queueTimer.current)
-    stopStreamFrame()
+    stopStreamFrame(true)
     decisionRef.current?.resolve('cancel')
     decisionRef.current = null
     setDecision(null)
@@ -682,30 +719,43 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     setTaskLabel('')
     setNotice(t('AI 回复已停止'))
   }
+  const submitDraft = (task: AiTask, draft: ComposerDraft) => {
+    const { prompt, quote, attachments: sent } = draft
+    if (input.trim() === prompt && replyTarget === quote) {
+      setInput('')
+      setReplyTarget('')
+    }
+    consumeAiAttachments(root, sent)
+    const result = run(task, true, draft)
+    const id = latestTurn.current
+    void result.then((success) => {
+      if (success || !alive.current || latestTurn.current !== id || composer.current?.value) return
+      if (aiAttachments(root).length) return
+      restoreAiAttachments(root, sent)
+      setInput((value) => value || prompt)
+      setReplyTarget((value) => value || quote)
+    })
+  }
   const send = () => {
     const prompt = input.trim()
     if (!prompt && !attachments.length) return
     const effectivePrompt = replyTarget ? `${replyTarget}\n${prompt}` : prompt
     if (applyingRef.current || compactingRef.current) return
     if (active && queueRef.current.length >= 8) return
+    const draft = { prompt, quote: replyTarget, attachments }
     if (actionDraft && prompt && !replyTarget && !attachments.length) {
       const task = actionDraft.task(prompt)
       if (!task) {
         setError(t('脚本草稿已变更'))
         return
       }
-      setInput('')
       if (active) {
+        setInput('')
         queueRef.current.push({ ...task, refreshDraft: () => actionDraft.task(prompt) })
         setQueued([...queueRef.current])
         return
       }
-      const result = run(task, true)
-      const id = latestTurn.current
-      void result.then((success) => {
-        if (!success && alive.current && latestTurn.current === id)
-          setInput((value) => value || prompt)
-      })
+      submitDraft(task, draft)
       return
     }
     const items = attachments.flatMap((item) =>
@@ -720,25 +770,16 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       scope: { kind: 'chat', items },
       prompt: effectivePrompt || 'Analyze the attached context.',
     }
-    setInput('')
-    setReplyTarget('')
     composer.current?.focus({ preventScroll: true })
     if (active) {
+      setInput('')
+      setReplyTarget('')
+      consumeAiAttachments(root, attachments)
       queueRef.current.push(task)
       setQueued([...queueRef.current])
-      consumeAiAttachments(root, attachments)
       return
     }
-    const result = run(task, true)
-    const id = latestTurn.current
-    void result.then((success) => {
-      if (!alive.current || latestTurn.current !== id) return
-      if (success) consumeAiAttachments(root, attachments)
-      else {
-        setInput((value) => value || prompt)
-        setReplyTarget((value) => value || replyTarget)
-      }
-    })
+    submitDraft(task, draft)
   }
   const clear = async () => {
     if (active || compacting || applyingRef.current) return
@@ -937,14 +978,26 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                 <span className="ai-glyph" />
               )}
               <strong data-tip={`AI Agent · ${name}`}>AI Agent · {name}</strong>
-              <button
-                className="ai-small"
-                aria-label={t('搜索会话')}
-                data-tip={t('搜索会话')}
-                onClick={() => setSearchOpen((value) => !value)}
-              >
-                <Icon name="search" size={13} />
-              </button>
+              {navigation && settings.assistantEnabled && (
+                <button
+                  className="ai-small"
+                  aria-pressed={assistant}
+                  disabled={!!active || !!queued.length || !!candidate || applying || compacting}
+                  onClick={() => setAssistant(!assistant)}
+                >
+                  {t('AI 操作助手')}
+                </button>
+              )}
+              {!assistant && (
+                <button
+                  className="ai-small"
+                  aria-label={t('搜索会话')}
+                  data-tip={t('搜索会话')}
+                  onClick={() => setSearchOpen((value) => !value)}
+                >
+                  <Icon name="search" size={13} />
+                </button>
+              )}
               <button
                 className="ai-small"
                 aria-label={expanded ? t('还原会话大小') : t('展开会话')}
@@ -953,15 +1006,17 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
               >
                 <Icon name={expanded ? 'window-minimize' : 'window-maximize'} size={13} />
               </button>
-              <button
-                className="ai-small text-danger"
-                aria-label={t('清空对话')}
-                data-tip={t('清空对话')}
-                disabled={!!active || compacting || applying}
-                onClick={() => void clear()}
-              >
-                <Icon name="trash" size={13} />
-              </button>
+              {!assistant && (
+                <button
+                  className="ai-small text-danger"
+                  aria-label={t('清空对话')}
+                  data-tip={t('清空对话')}
+                  disabled={!!active || compacting || applying}
+                  onClick={() => void clear()}
+                >
+                  <Icon name="trash" size={13} />
+                </button>
+              )}
               <button
                 className="ai-small"
                 aria-label={t('关闭')}
@@ -973,458 +1028,480 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                 <Icon name="close" size={15} />
               </button>
             </header>
-            {searchOpen && (
-              <input
-                className="ai-chat-search text-input"
-                aria-label={t('搜索会话')}
-                placeholder={t('搜索会话')}
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            )}
-            <div
-              className="ai-conversation"
-              ref={scroll}
-              onScroll={(event) => {
-                const node = event.currentTarget
-                const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight)
-                if (node.scrollTop < 0 || node.scrollTop > maxScroll)
-                  node.scrollTop = Math.min(maxScroll, Math.max(0, node.scrollTop))
-                const near = node.scrollHeight - node.clientHeight - node.scrollTop < 48
-                following.current = near
-                setFollowingUi(near)
-              }}
-            >
-              <AiMessages
-                messages={history.messages}
-                root={root}
-                locale={locale}
-                status={status}
-                query={search}
-                onReply={quoteReply}
-              />
-              {taskLabel && (
-                <div className="ai-message ai-user">
-                  <AiUserMessageContent text={taskLabel} />
-                </div>
-              )}
-              {stream && (
-                <div
-                  className={`ai-message ai-assistant ai-live-message ${active ? 'ai-streaming' : ''}`}
-                >
-                  <AiStreamingContent
-                    text={stream}
-                    locale={locale}
-                    active={Boolean(active && foreground && !modalPending && !closing)}
+            {assistant && navigation && settings.assistantEnabled ? (
+              <Suspense fallback={null}>
+                <AssistantPanel root={root} navigation={navigation} />
+              </Suspense>
+            ) : (
+              <>
+                {searchOpen && (
+                  <input
+                    className="ai-chat-search text-input"
+                    aria-label={t('搜索会话')}
+                    placeholder={t('搜索会话')}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
                   />
-                </div>
-              )}
-              {queued.length > 0 && (
-                <div className="ai-queue" role="status">
-                  {!active && !applying && !compacting && !candidate && (
-                    <button className="button secondary" onClick={sendNext}>
-                      {t('继续发送')}
-                    </button>
-                  )}
-                  {queued.map((item, index) => (
-                    <div key={`${item.label}-${index}`}>
-                      <span data-tip={item.label}>{item.label}</span>
-                      <button
-                        className="ai-small"
-                        aria-label={t('取消排队')}
-                        data-tip={t('取消排队')}
-                        onClick={() => {
-                          queueRef.current = queueRef.current.filter((_, i) => i !== index)
-                          setQueued([...queueRef.current])
-                        }}
-                      >
-                        <Icon name="close" size={11} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-              {waiting && (
-                <p role="status" className="ai-waiting">
-                  <Icon name="refresh" size={13} />
-                  <span>{t('等待 AI 回复')}</span>
-                  <small>{formatAiDuration(activeSeconds)}</small>
-                </p>
-              )}
-              {notice && (
-                <p role="status" className="ai-accent">
-                  {notice}
-                </p>
-              )}
-              {applying && (
-                <p role="status" className="ai-accent">
-                  {t('正在应用 AI 建议')}
-                </p>
-              )}
-              {error && (
-                <div role="alert" className="ai-error-row">
-                  <p className="text-danger select-text">{error}</p>
-                  {failedTask && !active && (
-                    <button
-                      className="button secondary text-danger"
-                      onClick={() => void run(failedTask, true)}
-                    >
-                      {t('重试')}
-                    </button>
-                  )}
-                </div>
-              )}
-              {decision && (
-                <div className="ai-decision">
-                  <strong>
-                    {t('请求范围较大')} · ~{decision.tokens.toLocaleString()} tokens
-                  </strong>
-                  <div className="ai-row">
-                    {(
-                      [
-                        ['full', '继续完整分析'],
-                        ['summary', '仅分析摘要'],
-                        ['cancel', '取消'],
-                      ] as const
-                    ).map(([choice, label]) => (
-                      <button
-                        key={choice}
-                        className="button secondary"
-                        onClick={() => {
-                          decision.resolve(choice)
-                          decisionRef.current = null
-                          setDecision(null)
-                        }}
-                      >
-                        {t(label)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {candidate && (
-                <button
-                  className="button secondary ai-accent"
-                  disabled={!!active || applying || compacting}
-                  onClick={() => {
-                    const pending = candidate
-                    const id = crypto.randomUUID()
-                    setCandidate(null)
-                    applyingRef.current = true
-                    setAiForeground(root, id, pending.task.scope.kind)
-                    setApplying(true)
-                    void applyTaskResult(pending.task, pending.reply, pending.context)
-                      .catch((error) => {
-                        if (alive.current) setError(errorMessage(error, errorText))
-                      })
-                      .finally(() => {
-                        applyingRef.current = false
-                        setAiForeground(root, id, null)
-                        if (alive.current) setApplying(false)
-                      })
+                )}
+                <div
+                  className="ai-conversation"
+                  ref={scroll}
+                  onScroll={(event) => {
+                    const node = event.currentTarget
+                    const maxScroll = Math.max(0, node.scrollHeight - node.clientHeight)
+                    if (node.scrollTop < 0 || node.scrollTop > maxScroll)
+                      node.scrollTop = Math.min(maxScroll, Math.max(0, node.scrollTop))
+                    const near = node.scrollHeight - node.clientHeight - node.scrollTop < 48
+                    following.current = near
+                    setFollowingUi(near)
                   }}
                 >
-                  {t('采用建议')}
-                </button>
-              )}
-              {lastReview && !active && (
-                <button className="button secondary ai-accent" onClick={() => void run(lastReview)}>
-                  {lastReview.review === 'risk' ? t('重新检查') : t('重新生成')}
-                </button>
-              )}
-              {lastReview?.review === 'risk' && !active && (
-                <button
-                  className="button secondary ai-accent"
-                  onClick={() =>
-                    void run({
-                      label: t('AI 修复错误'),
-                      scope: lastReview.scope,
-                      prompt: `Use the fresh snapshot to confirm actionable findings. Propose the smallest unified Git patch for verified defects in existing files within scope. Preserve unrelated behavior. Return only the patch with diff --git headers, no Markdown. If no fix is justified, briefly explain why without a patch. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
-                      canApply: (reply) => /^\s*(?:diff --git |```diff\s)/.test(reply.text),
-                      onResult: async (reply, context) => {
-                        const patch =
-                          reply.text.trim().replace(/^\x60{3}[^\n]*\n|\n\x60{3}$/g, '') + '\n'
-                        try {
-                          await aiApi.applyPatch(root, lastReview.scope, context.fingerprint, patch)
-                          void recordAiBehavior(root, 'patchApplied', lastReview.label)
-                        } finally {
-                          await useGit.getState().refresh(root, true, false)
-                        }
-                      },
-                    })
-                  }
-                >
-                  {t('AI 修复错误')}
-                </button>
-              )}
-            </div>
-            {!followingUi && (
-              <button
-                className="ai-small ai-jump-end"
-                aria-label={t('回到底部')}
-                data-tip={t('回到底部')}
-                onClick={() => {
-                  following.current = true
-                  setFollowingUi(true)
-                  if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
-                }}
-              >
-                <Icon name="arrow-down" size={14} />
-              </button>
-            )}
-            <div className="ai-composer">
-              {actionDraft && (
-                <div className="ai-attachment ai-action-draft">
-                  <span data-tip={actionDraft.label}>
-                    {t('AI 创建 Actions')} · {actionDraft.label}
-                  </span>
-                  <button
-                    className="ai-small"
-                    aria-label={t('移除上下文')}
-                    data-tip={t('移除上下文')}
-                    onClick={() => clearAiActionDraft(root)}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              )}
-              {attachments.length > 0 && (
-                <div className="ai-attachments">
-                  {attachments.map((item, index) => (
+                  <AiMessages
+                    messages={history.messages}
+                    root={root}
+                    locale={locale}
+                    status={status}
+                    query={search}
+                    onReply={quoteReply}
+                  />
+                  {taskLabel && (
+                    <div className="ai-message ai-user">
+                      <AiUserMessageContent text={taskLabel} />
+                    </div>
+                  )}
+                  {stream && (
                     <div
-                      key={JSON.stringify(item.scope)}
-                      className={`ai-attachment ai-attachment--${aiAttachmentTone(item.scope)}`}
-                      data-attachment-tone={aiAttachmentTone(item.scope)}
+                      className={`ai-message ai-assistant ai-live-message ${active ? 'ai-streaming' : ''}`}
                     >
-                      <span data-tip={item.label}>{item.label}</span>
+                      <AiStreamingContent
+                        text={stream}
+                        locale={locale}
+                        active={Boolean(active && foreground && !modalPending && !closing)}
+                      />
+                    </div>
+                  )}
+                  {queued.length > 0 && (
+                    <div className="ai-queue" role="status">
+                      {!active && !applying && !compacting && !candidate && (
+                        <button className="button secondary" onClick={sendNext}>
+                          {t('继续发送')}
+                        </button>
+                      )}
+                      {queued.map((item, index) => (
+                        <div key={`${item.label}-${index}`}>
+                          <span data-tip={item.label}>{item.label}</span>
+                          <button
+                            className="ai-small"
+                            aria-label={t('取消排队')}
+                            data-tip={t('取消排队')}
+                            onClick={() => {
+                              queueRef.current = queueRef.current.filter((_, i) => i !== index)
+                              setQueued([...queueRef.current])
+                            }}
+                          >
+                            <Icon name="close" size={11} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {waiting && (
+                    <p role="status" className="ai-waiting">
+                      <Icon name="refresh" size={13} />
+                      <span>{t('等待 AI 回复')}</span>
+                      <small>{formatAiDuration(activeSeconds)}</small>
+                    </p>
+                  )}
+                  {notice && (
+                    <p role="status" className="ai-accent">
+                      {notice}
+                    </p>
+                  )}
+                  {applying && (
+                    <p role="status" className="ai-accent">
+                      {t('正在应用 AI 建议')}
+                    </p>
+                  )}
+                  {error && (
+                    <div role="alert" className="ai-error-row">
+                      <p className="text-danger select-text">{error}</p>
+                      {failedTask && !active && (
+                        <button
+                          className="button secondary text-danger"
+                          onClick={() =>
+                            failedTask.draft
+                              ? submitDraft(failedTask.task, failedTask.draft)
+                              : void run(failedTask.task, failedTask.manual)
+                          }
+                        >
+                          {t('重试')}
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {decision && (
+                    <div className="ai-decision">
+                      <strong>
+                        {t('请求范围较大')} · ~{decision.tokens.toLocaleString()} tokens
+                      </strong>
+                      <div className="ai-row">
+                        {(
+                          [
+                            ['full', '继续完整分析'],
+                            ['summary', '仅分析摘要'],
+                            ['cancel', '取消'],
+                          ] as const
+                        ).map(([choice, label]) => (
+                          <button
+                            key={choice}
+                            className="button secondary"
+                            onClick={() => {
+                              decision.resolve(choice)
+                              decisionRef.current = null
+                              setDecision(null)
+                            }}
+                          >
+                            {t(label)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {candidate && (
+                    <button
+                      className="button secondary ai-accent"
+                      disabled={!!active || applying || compacting}
+                      onClick={() => {
+                        const pending = candidate
+                        const id = crypto.randomUUID()
+                        setCandidate(null)
+                        applyingRef.current = true
+                        setAiForeground(root, id, pending.task.scope.kind)
+                        setApplying(true)
+                        void applyTaskResult(pending.task, pending.reply, pending.context)
+                          .catch((error) => {
+                            if (alive.current) setError(errorMessage(error, errorText))
+                          })
+                          .finally(() => {
+                            applyingRef.current = false
+                            setAiForeground(root, id, null)
+                            if (alive.current) setApplying(false)
+                          })
+                      }}
+                    >
+                      {t('采用建议')}
+                    </button>
+                  )}
+                  {lastReview && !active && (
+                    <button
+                      className="button secondary ai-accent"
+                      onClick={() => void run(lastReview)}
+                    >
+                      {lastReview.review === 'risk' ? t('重新检查') : t('重新生成')}
+                    </button>
+                  )}
+                  {lastReview?.review === 'risk' && !active && (
+                    <button
+                      className="button secondary ai-accent"
+                      onClick={() =>
+                        void run({
+                          label: t('AI 修复错误'),
+                          task: 'error',
+                          scope: lastReview.scope,
+                          prompt: `Use the fresh snapshot to confirm actionable findings. Propose the smallest unified Git patch for verified defects in existing files within scope. Preserve unrelated behavior. Return only the patch with diff --git headers, no Markdown. If no fix is justified, briefly explain why without a patch. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
+                          canApply: (reply) => /^\s*(?:diff --git |```diff\s)/.test(reply.text),
+                          onResult: async (reply, context) => {
+                            const patch =
+                              reply.text.trim().replace(/^\x60{3}[^\n]*\n|\n\x60{3}$/g, '') + '\n'
+                            try {
+                              await aiApi.applyPatch(
+                                root,
+                                lastReview.scope,
+                                context.fingerprint,
+                                patch,
+                              )
+                              void recordAiBehavior(root, 'patchApplied', lastReview.label)
+                            } finally {
+                              await useGit.getState().refresh(root, true, false)
+                            }
+                          },
+                        })
+                      }
+                    >
+                      {t('AI 修复错误')}
+                    </button>
+                  )}
+                </div>
+                {!followingUi && (
+                  <button
+                    className="ai-small ai-jump-end"
+                    aria-label={t('回到底部')}
+                    data-tip={t('回到底部')}
+                    onClick={() => {
+                      following.current = true
+                      setFollowingUi(true)
+                      if (scroll.current) scroll.current.scrollTop = scroll.current.scrollHeight
+                    }}
+                  >
+                    <Icon name="arrow-down" size={14} />
+                  </button>
+                )}
+                <div className="ai-composer">
+                  {actionDraft && (
+                    <div className="ai-attachment ai-action-draft">
+                      <span data-tip={actionDraft.label}>
+                        {t('AI 创建 Actions')} · {actionDraft.label}
+                      </span>
                       <button
                         className="ai-small"
                         aria-label={t('移除上下文')}
                         data-tip={t('移除上下文')}
-                        onClick={() => removeAiAttachment(root, index)}
+                        onClick={() => clearAiActionDraft(root)}
                       >
                         <Icon name="close" size={12} />
                       </button>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {replyTarget && (
-                <div className="ai-reply-target">
-                  <div
-                    className="ai-reply-text"
-                    data-expanded={quoteExpanded}
-                    data-tip={replyTarget}
-                  >
-                    {replyTarget}
-                  </div>
-                  <button
-                    type="button"
-                    className="ai-small"
-                    aria-expanded={quoteExpanded}
-                    aria-label={t(quoteExpanded ? '收起引用' : '展开引用')}
-                    data-tip={t(quoteExpanded ? '收起引用' : '展开引用')}
-                    onClick={() => setQuoteExpanded(!quoteExpanded)}
-                  >
-                    <Icon name={quoteExpanded ? 'arrow-up' : 'arrow-down'} size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    className="ai-small"
-                    aria-label={t('移除引用')}
-                    data-tip={t('移除引用')}
-                    onClick={() => {
-                      setReplyTarget('')
-                      composer.current?.focus({ preventScroll: true })
-                    }}
-                  >
-                    <Icon name="close" size={12} />
-                  </button>
-                </div>
-              )}
-              <textarea
-                ref={composer}
-                aria-label={t('发送消息')}
-                placeholder={t('发送消息')}
-                value={input}
-                maxLength={16000}
-                onChange={(event) => setInput(event.target.value)}
-                onCompositionStart={() => {
-                  composing.current = true
-                }}
-                onCompositionEnd={() => {
-                  composing.current = false
-                  compositionEnded.current = performance.now()
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key === 'Enter' &&
-                    !event.shiftKey &&
-                    !event.nativeEvent.isComposing &&
-                    event.nativeEvent.keyCode !== 229 &&
-                    !event.repeat &&
-                    !composing.current &&
-                    performance.now() - compositionEnded.current > 50
-                  ) {
-                    event.preventDefault()
-                    send()
-                  }
-                }}
-              />
-              <div className="ai-row">
-                <Picker
-                  label={t('选择 Agent')}
-                  hideLabel
-                  value={route.agent}
-                  trigger={agentIcon ?? <span className="ai-glyph" aria-hidden="true" />}
-                  buttonLabel={`${t('选择 Agent')}: ${agents.find((agent) => agent.id === route.agent)?.name ?? route.agent}`}
-                  options={agents.map((agent) => ({ id: agent.id, label: agent.name }))}
-                  disabled={!!active || compacting || !agents.length}
-                  className={`${settingsPicker} ai-agent-picker cursor-pointer`}
-                  menuLayer={AI_PICKER_LAYER}
-                  onPick={(agent) => choose({ agent, provider: '', model: '', effort: '' })}
-                />
-                <Picker
-                  label={t('模型')}
-                  hideLabel
-                  searchable
-                  value={modelValue(route.provider, route.model)}
-                  options={available.flatMap((group) =>
-                    group.options.map((model) => ({
-                      id: modelValue(model.provider, model.id),
-                      label: model.label || t('默认'),
-                      description: model.provider
-                        ? group.label
-                        : model.configured
-                          ? t('本机配置')
-                          : undefined,
-                    })),
                   )}
-                  disabled={!!active || compacting}
-                  className={`${pickerClass} ai-model-picker`}
-                  minMenuWidth={250}
-                  maxMenuWidth={360}
-                  menuLayer={AI_PICKER_LAYER}
-                  onPick={(value) => choose({ ...modelSelection(value), effort: '' })}
-                />
-                <Picker
-                  label={t('推理强度')}
-                  hideLabel
-                  value={route.effort}
-                  options={[
-                    { id: '', label: t('默认') },
-                    ...Array.from(
-                      new Set([...availableEfforts, ...(route.effort ? [route.effort] : [])]),
-                    ).map((effort) => ({ id: effort, label: effortLabel(locale, effort) })),
-                  ]}
-                  disabled={!!active || compacting}
-                  className={`${pickerClass} ai-effort-picker`}
-                  menuLayer={AI_PICKER_LAYER}
-                  onPick={(effort) => choose({ effort })}
-                />
-                <button
-                  className="ai-small ai-accent ai-send"
-                  aria-label={active ? t('停止生成') : t('发送消息')}
-                  data-tip={active ? t('停止生成') : t('发送消息')}
-                  disabled={
-                    applying || (!active && (compacting || (!input.trim() && !attachments.length)))
-                  }
-                  onClick={active ? stop : send}
-                >
-                  <Icon name={active ? 'stop' : 'arrow-up'} size={16} />
-                </button>
-              </div>
-              <div className="ai-row ai-usage">
-                <button
-                  type="button"
-                  className="ai-usage-button"
-                  aria-expanded={usageOpen}
-                  data-tip={t('上下文用量')}
-                  onClick={() => setUsageOpen(!usageOpen)}
-                >
-                  <span
-                    className="ai-context-meter"
-                    style={{ '--context-progress': `${percent ?? 0}%` } as CSSProperties}
+                  {attachments.length > 0 && (
+                    <div className="ai-attachments">
+                      {attachments.map((item, index) => (
+                        <div
+                          key={JSON.stringify(item.scope)}
+                          className={`ai-attachment ai-attachment--${aiAttachmentTone(item.scope)}`}
+                          data-attachment-tone={aiAttachmentTone(item.scope)}
+                        >
+                          <span data-tip={item.label}>{item.label}</span>
+                          <button
+                            className="ai-small"
+                            aria-label={t('移除上下文')}
+                            data-tip={t('移除上下文')}
+                            onClick={() => removeAiAttachment(root, index)}
+                          >
+                            <Icon name="close" size={12} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {replyTarget && (
+                    <div className="ai-reply-target">
+                      <div
+                        className="ai-reply-text"
+                        data-expanded={quoteExpanded}
+                        data-tip={replyTarget}
+                      >
+                        {replyTarget}
+                      </div>
+                      <button
+                        type="button"
+                        className="ai-small"
+                        aria-expanded={quoteExpanded}
+                        aria-label={t(quoteExpanded ? '收起引用' : '展开引用')}
+                        data-tip={t(quoteExpanded ? '收起引用' : '展开引用')}
+                        onClick={() => setQuoteExpanded(!quoteExpanded)}
+                      >
+                        <Icon name={quoteExpanded ? 'arrow-up' : 'arrow-down'} size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="ai-small"
+                        aria-label={t('移除引用')}
+                        data-tip={t('移除引用')}
+                        onClick={() => {
+                          setReplyTarget('')
+                          composer.current?.focus({ preventScroll: true })
+                        }}
+                      >
+                        <Icon name="close" size={12} />
+                      </button>
+                    </div>
+                  )}
+                  <textarea
+                    ref={composer}
+                    aria-label={t('发送消息')}
+                    placeholder={t('发送消息')}
+                    value={input}
+                    maxLength={16000}
+                    onChange={(event) => setInput(event.target.value)}
+                    onCompositionStart={() => {
+                      composing.current = true
+                    }}
+                    onCompositionEnd={() => {
+                      composing.current = false
+                      compositionEnded.current = performance.now()
+                    }}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === 'Enter' &&
+                        !event.shiftKey &&
+                        !event.nativeEvent.isComposing &&
+                        event.nativeEvent.keyCode !== 229 &&
+                        !event.repeat &&
+                        !composing.current &&
+                        performance.now() - compositionEnded.current > 50
+                      ) {
+                        event.preventDefault()
+                        send()
+                      }
+                    }}
                   />
-                  {t('上下文用量')}{' '}
-                  {percent === null
-                    ? context
-                      ? `~${context.used.toLocaleString()}`
-                      : '—'
-                    : `${context?.estimated ? '~' : ''}${percent}%`}
-                </button>
-                <button
-                  type="button"
-                  className="ai-usage-button"
-                  data-tip={aiLabel(locale, '近期项目累计 Token', {
-                    days: String(settings.contextDays),
-                  })}
-                  aria-expanded={usageOpen}
-                  onClick={() => setUsageOpen(!usageOpen)}
-                >
-                  Token ·{' '}
-                  {usage.unknownTasks
-                    ? total
-                      ? '≥' + total.toLocaleString()
-                      : '—'
-                    : total.toLocaleString()}
-                </button>
-              </div>
-              {usageOpen && (
-                <div className="ai-usage-panel">
-                  <div className="ai-row ai-usage-heading">
-                    <strong data-tip={t('AI 用量统计')}>{t('AI 用量统计')}</strong>
+                  <div className="ai-row">
+                    <Picker
+                      label={t('选择 Agent')}
+                      hideLabel
+                      value={route.agent}
+                      trigger={agentIcon ?? <span className="ai-glyph" aria-hidden="true" />}
+                      buttonLabel={`${t('选择 Agent')}: ${agents.find((agent) => agent.id === route.agent)?.name ?? route.agent}`}
+                      options={agents.map((agent) => ({ id: agent.id, label: agent.name }))}
+                      disabled={!!active || compacting || !agents.length}
+                      className={`${settingsPicker} ai-agent-picker cursor-pointer`}
+                      menuLayer={AI_PICKER_LAYER}
+                      onPick={(agent) => choose({ agent, provider: '', model: '', effort: '' })}
+                    />
+                    <Picker
+                      label={t('模型')}
+                      hideLabel
+                      searchable
+                      value={modelValue(route.provider, route.model)}
+                      options={available.flatMap((group) =>
+                        group.options.map((model) => ({
+                          id: modelValue(model.provider, model.id),
+                          label: model.label || t('默认'),
+                          description: model.provider
+                            ? group.label
+                            : model.configured
+                              ? t('本机配置')
+                              : undefined,
+                        })),
+                      )}
+                      disabled={!!active || compacting}
+                      className={`${pickerClass} ai-model-picker`}
+                      minMenuWidth={250}
+                      maxMenuWidth={360}
+                      menuLayer={AI_PICKER_LAYER}
+                      onPick={(value) => choose({ ...modelSelection(value), effort: '' })}
+                    />
+                    <Picker
+                      label={t('推理强度')}
+                      hideLabel
+                      value={route.effort}
+                      options={[
+                        { id: '', label: t('默认') },
+                        ...Array.from(
+                          new Set([...availableEfforts, ...(route.effort ? [route.effort] : [])]),
+                        ).map((effort) => ({ id: effort, label: effortLabel(locale, effort) })),
+                      ]}
+                      disabled={!!active || compacting}
+                      className={`${pickerClass} ai-effort-picker`}
+                      menuLayer={AI_PICKER_LAYER}
+                      onPick={(effort) => choose({ effort })}
+                    />
                     <button
-                      className="ai-small ai-accent"
-                      data-tip={t('压缩后继续')}
-                      disabled={!!active || compacting || applying || !history.messages.length}
-                      onClick={() => void changeHistory(false)}
+                      className="ai-small ai-accent ai-send"
+                      aria-label={active ? t('停止生成') : t('发送消息')}
+                      data-tip={active ? t('停止生成') : t('发送消息')}
+                      disabled={
+                        applying ||
+                        (!active && (compacting || (!input.trim() && !attachments.length)))
+                      }
+                      onClick={active ? stop : send}
                     >
-                      {compacting ? t('等待 AI 回复') : t('压缩后继续')}
-                    </button>
-                    <button
-                      className="ai-small"
-                      aria-label={t('关闭')}
-                      data-tip={t('关闭')}
-                      onClick={() => setUsageOpen(false)}
-                    >
-                      <Icon name="close" size={12} />
+                      <Icon name={active ? 'stop' : 'arrow-up'} size={16} />
                     </button>
                   </div>
-                  <dl>
-                    <dt>{t('上下文用量')}</dt>
-                    <dd>
-                      {context
-                        ? `${context.estimated ? '~' : ''}${context.used.toLocaleString()}`
-                        : '—'}
-                    </dd>
-                    <dt>{t('上下文窗口')}</dt>
-                    <dd>{contextWindow?.toLocaleString() ?? '—'}</dd>
-                    <dt>{t('输入')}</dt>
-                    <dd>{usage.input.toLocaleString()}</dd>
-                    <dt>{t('缓存输入')}</dt>
-                    <dd>{usage.cached.toLocaleString()}</dd>
-                    <dt>{t('缓存写入')}</dt>
-                    <dd>{usage.cacheWrite.toLocaleString()}</dd>
-                    <dt>{t('输出')}</dt>
-                    <dd>{usage.output.toLocaleString()}</dd>
-                    <dt>{t('推理')}</dt>
-                    <dd>{usage.reasoning.toLocaleString()}</dd>
-                    <dt>Token</dt>
-                    <dd>{total.toLocaleString()}</dd>
-                    <dt>{t('任务次数')}</dt>
-                    <dd>{usage.tasks}</dd>
-                    {usage.unknownTasks > 0 && (
-                      <>
-                        <dt>{t('用量未报告的任务')}</dt>
-                        <dd>{usage.unknownTasks}</dd>
-                      </>
-                    )}
-                  </dl>
+                  <div className="ai-row ai-usage">
+                    <button
+                      type="button"
+                      className="ai-usage-button"
+                      aria-expanded={usageOpen}
+                      data-tip={t('上下文用量')}
+                      onClick={() => setUsageOpen(!usageOpen)}
+                    >
+                      <span
+                        className="ai-context-meter"
+                        style={{ '--context-progress': `${percent ?? 0}%` } as CSSProperties}
+                      />
+                      {t('上下文用量')}{' '}
+                      {percent === null
+                        ? context
+                          ? `~${context.used.toLocaleString()}`
+                          : '—'
+                        : `${context?.estimated ? '~' : ''}${percent}%`}
+                    </button>
+                    <button
+                      type="button"
+                      className="ai-usage-button"
+                      data-tip={aiLabel(locale, '近期项目累计 Token', {
+                        days: String(settings.contextDays),
+                      })}
+                      aria-expanded={usageOpen}
+                      onClick={() => setUsageOpen(!usageOpen)}
+                    >
+                      Token ·{' '}
+                      {usage.unknownTasks
+                        ? total
+                          ? '≥' + total.toLocaleString()
+                          : '—'
+                        : total.toLocaleString()}
+                    </button>
+                  </div>
+                  {usageOpen && (
+                    <div className="ai-usage-panel">
+                      <div className="ai-row ai-usage-heading">
+                        <strong data-tip={t('AI 用量统计')}>{t('AI 用量统计')}</strong>
+                        <button
+                          className="ai-small ai-accent"
+                          data-tip={t('压缩后继续')}
+                          disabled={!!active || compacting || applying || !history.messages.length}
+                          onClick={() => void changeHistory(false)}
+                        >
+                          {compacting ? t('等待 AI 回复') : t('压缩后继续')}
+                        </button>
+                        <button
+                          className="ai-small"
+                          aria-label={t('关闭')}
+                          data-tip={t('关闭')}
+                          onClick={() => setUsageOpen(false)}
+                        >
+                          <Icon name="close" size={12} />
+                        </button>
+                      </div>
+                      <dl>
+                        <dt>{t('上下文用量')}</dt>
+                        <dd>
+                          {context
+                            ? `${context.estimated ? '~' : ''}${context.used.toLocaleString()}`
+                            : '—'}
+                        </dd>
+                        <dt>{t('上下文窗口')}</dt>
+                        <dd>{contextWindow?.toLocaleString() ?? '—'}</dd>
+                        <dt>{t('输入')}</dt>
+                        <dd>{usage.input.toLocaleString()}</dd>
+                        <dt>{t('缓存输入')}</dt>
+                        <dd>{usage.cached.toLocaleString()}</dd>
+                        <dt>{t('缓存写入')}</dt>
+                        <dd>{usage.cacheWrite.toLocaleString()}</dd>
+                        <dt>{t('输出')}</dt>
+                        <dd>{usage.output.toLocaleString()}</dd>
+                        <dt>{t('推理')}</dt>
+                        <dd>{usage.reasoning.toLocaleString()}</dd>
+                        <dt>Token</dt>
+                        <dd>{total.toLocaleString()}</dd>
+                        <dt>{t('任务次数')}</dt>
+                        <dd>{usage.tasks}</dd>
+                        {usage.unknownTasks > 0 && (
+                          <>
+                            <dt>{t('用量未报告的任务')}</dt>
+                            <dd>{usage.unknownTasks}</dd>
+                          </>
+                        )}
+                      </dl>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </section>,
           document.body,
         )}
@@ -1442,27 +1519,7 @@ const AiMessageContent = memo(function AiMessageContent({
 }) {
   if (text.length > 16000 || text.startsWith('diff --git') || text.startsWith('{'))
     return <pre>{text}</pre>
-  const lines = text.split(/\r?\n/)
-  let fenced = false
-  const metadata = lines.map((line) => {
-    if (/^\s*`{3}/.test(line)) fenced = !fenced
-    return fenced ? '' : line
-  })
-  const summaryIndex = metadata.findIndex((line) => /^\s*(summary|总结|结论)\s*[:：]/i.test(line))
-  const scoreIndex = metadata.findIndex((line) =>
-    /^\s*(score|评分)\s*[:：]\s*\d{1,3}\s*$/i.test(line),
-  )
-  const riskIndices = new Set<number>()
-  let riskLevel = 0
-  for (const [index, line] of metadata.entries()) {
-    const level = line.match(/^\s*risklevel\s*[:：]\s*([1-5])\s*$/i)
-    const signal = line.match(/^\s*risk\s*[:：]\s*(high|critical)\s*$/i)
-    if (level || signal || /^\s*risklabel\s*[:：]/i.test(line)) riskIndices.add(index)
-    if (level) riskLevel = Math.max(riskLevel, Number(level[1]))
-    if (signal) riskLevel = Math.max(riskLevel, signal[1].toLowerCase() === 'critical' ? 5 : 4)
-    if (/^\s*严重风险[：:]/.test(line)) riskLevel = 5
-    else if (/^\s*高风险[：:]/.test(line)) riskLevel = Math.max(riskLevel, 4)
-  }
+  const { lines, summaryIndex, scoreIndex, riskIndices, riskLevel } = reviewMetadata(text)
   const summary =
     summaryIndex >= 0 ? lines[summaryIndex].replace(/^\s*(summary|总结|结论)\s*[:：]\s*/i, '') : ''
   const score = scoreIndex >= 0 ? Number(lines[scoreIndex].match(/\d{1,3}/)?.[0] ?? 0) : null

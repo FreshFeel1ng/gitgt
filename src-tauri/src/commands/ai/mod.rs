@@ -542,6 +542,10 @@ fn save(app: &AppHandle, root: &Path, conversation: &mut Conversation, age: u64)
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Request {
+    #[serde(default)]
+    task: Option<String>,
+    #[serde(default)]
+    inherit_chat: bool,
     id: String,
     root: Option<String>,
     route: Route,
@@ -558,6 +562,56 @@ pub struct Request {
 }
 
 impl Request {
+    fn validate_task(&self, ai: &Value) -> AppResult<()> {
+        let scope = self.scope.kind.as_str();
+        if scope == "assistantGuard"
+            || (scope == "assistant"
+                && (ai["assistantEnabled"] != true
+                    || self.conversation
+                    || self.root.is_none()
+                    || self.carry_history == Some(true)
+                    || self.task.as_deref() != Some("assistant")))
+        {
+            return Err(AppError::c("git.invalidQuery"));
+        }
+        let Some(task) = self.task.as_deref() else {
+            return validate_route(ai, &self.route, self.allows_agent_override());
+        };
+        let valid = match task {
+            "chat" => matches!(scope, "chat" | "action") && self.conversation,
+            "summary" | "check" => matches!(
+                scope,
+                "staged" | "changes" | "branch" | "commit" | "selection"
+            ),
+            "risk" => scope == "staged",
+            "compare" => scope == "branch",
+            "error" => matches!(scope, "error" | "staged"),
+            "commitDraft" | "assistant" | "conflict" | "action" => scope == task,
+            _ => false,
+        };
+        if !valid || self.root.is_none() {
+            return Err(AppError::c("git.invalidQuery"));
+        }
+        if task != "chat" || self.inherit_chat {
+            let route = &ai["taskRoutes"][task];
+            let agent = route["agent"].as_str().or_else(|| ai["agent"].as_str());
+            let inherit = route["agent"].is_null() && route["model"].is_null();
+            let field = |key: &str| {
+                route[key]
+                    .as_str()
+                    .or_else(|| if inherit { ai[key].as_str() } else { None })
+                    .unwrap_or("")
+            };
+            if agent != Some(&self.route.agent)
+                || field("model") != self.route.model
+                || field("provider") != self.route.provider
+                || field("effort") != self.route.effort
+            {
+                return Err(AppError::c("ai.taskUnavailable"));
+            }
+        }
+        validate_route(ai, &self.route, true)
+    }
     fn is_background(&self) -> bool {
         !self.conversation
             && matches!(
@@ -582,9 +636,10 @@ fn select_provider(
     if route.provider.is_empty() {
         return Ok(None);
     }
-    if let Some(provider) = temporary
-        .filter(|provider| provider.id == route.provider && provider.supports_agent(&route.agent))
-    {
+    if let Some(provider) = temporary {
+        if provider.id != route.provider || !provider.supports_agent(&route.agent) {
+            return Err(AppError::new("Selected model provider is unavailable."));
+        }
         return Ok(Some(provider.clone()));
     }
     let value = ai["providers"]
@@ -668,6 +723,9 @@ pub async fn ai_detect(app: AppHandle) -> AppResult<Vec<AgentInfo>> {
 pub async fn ai_models(app: AppHandle, route: Route) -> AppResult<Value> {
     let ai = enabled(&app)?;
     validate_route(&ai, &route, true)?;
+    if let Some(provider) = select_provider(&ai, &route, None)? {
+        return providers::custom_models(app, provider, route.agent).await;
+    }
     let agent = route.agent.clone();
     let (catalog, config) =
         tauri::async_runtime::spawn_blocking(move || -> AppResult<(Value, Option<Value>)> {
@@ -710,7 +768,13 @@ pub async fn ai_context(
     background: bool,
     carry_history: Option<bool>,
 ) -> AppResult<Context> {
-    let age = history_age_ms(&enabled(&app)?);
+    let ai = enabled(&app)?;
+    if matches!(scope.kind.as_str(), "assistant" | "assistantGuard")
+        && ai["assistantEnabled"] != true
+    {
+        return Err(AppError::c("git.invalidQuery"));
+    }
+    let age = history_age_ms(&ai);
     let root = app
         .state::<AppState>()
         .authorize_window(window.label(), &root)?;
@@ -732,7 +796,9 @@ pub async fn ai_context(
             context.carry_tokens =
                 (history.recent().len() + history.behavior_context(0).len()).div_ceil(3);
         }
-        job.cache_context(scope, &context)?;
+        if scope.kind != "assistantGuard" {
+            job.cache_context(scope, &context)?;
+        }
         Ok(context)
     })
     .await
@@ -973,14 +1039,20 @@ pub async fn ai_run(
     {
         return Err(AppError::new("AI request exceeds its limit."));
     }
-    validate_route(&ai, &request.route, request.allows_agent_override())?;
+    request.validate_task(&ai)?;
     let temporary_provider =
         if request.root.is_none() && request.label == "Test" && !request.conversation {
             request.provider_config.as_ref()
         } else {
             None
         };
-    let provider = select_provider(&ai, &request.route, temporary_provider)?;
+    let provider = select_provider(&ai, &request.route, temporary_provider).map_err(|error| {
+        if request.task.is_some() {
+            AppError::c("ai.taskUnavailable")
+        } else {
+            error
+        }
+    })?;
     let root = request
         .root
         .as_ref()
@@ -1226,7 +1298,7 @@ fn execute_request(
                 history.updated = time;
                 history.observed_behavior = behavior_cursor;
                 history.context_fingerprint = context_fingerprint;
-                history.selection = Some(request.route.clone());
+                history.selection = (!request.inherit_chat).then(|| request.route.clone());
                 history.context = result.context.clone().or_else(|| {
                     Some(protocol::ContextUsage {
                         used: if resumed && !result.recovered {
@@ -1327,6 +1399,72 @@ mod tests {
             agent_error("model unavailable").params["message"],
             "model unavailable"
         );
+    }
+
+    #[test]
+    fn provider_drafts_must_match_the_requested_route_without_falling_back() {
+        let saved = serde_json::json!({"id":"relay", "agent":"codex", "baseUrl":"https://saved.invalid", "models":["old"]});
+        let ai = serde_json::json!({"providers":[saved]});
+        let route = Route {
+            agent: "codex".into(),
+            provider: "relay".into(),
+            model: "old".into(),
+            ..Default::default()
+        };
+        for (id, agent) in [("other", "codex"), ("relay", "claude"), ("relay", "codex")] {
+            let draft: Provider = serde_json::from_value(
+                serde_json::json!({"id":id, "agent":agent, "baseUrl":"https://draft.invalid"}),
+            )
+            .unwrap();
+            let result = select_provider(&ai, &route, Some(&draft));
+            if id == "relay" && agent == "codex" {
+                assert_eq!(result.unwrap().unwrap().base_url, draft.base_url);
+            } else {
+                assert!(result.is_err());
+            }
+        }
+        assert_eq!(
+            select_provider(&ai, &route, None)
+                .unwrap()
+                .unwrap()
+                .base_url,
+            "https://saved.invalid"
+        );
+    }
+
+    #[test]
+    fn planning_is_opt_in_and_task_overrides_cannot_change_scope_or_endpoint() {
+        let mut ai = serde_json::json!({"agent":"codex","model":"global","taskRoutes":{
+            "assistant":{"agent":"claude","model":"plan","provider":"relay"},
+            "risk":{"effort":"high"}
+        }});
+        let mut request: Request = serde_json::from_value(serde_json::json!({
+            "id":"test", "root":"/repo", "route":{"agent":"claude","provider":"relay","model":"plan","effort":""},
+            "task":"assistant", "scope":{"kind":"assistant"}, "prompt":"status", "label":"Plan", "fingerprint":"",
+            "full":false, "conversation":false,
+        })).unwrap();
+        assert!(request.validate_task(&ai).is_err());
+        ai["assistantEnabled"] = serde_json::json!(true);
+        assert!(request.validate_task(&ai).is_ok());
+        request.conversation = true;
+        assert!(request.validate_task(&ai).is_err());
+        request.conversation = false;
+        request.carry_history = Some(true);
+        assert!(request.validate_task(&ai).is_err());
+        request.carry_history = Some(false);
+        request.route.provider.clear();
+        assert!(request.validate_task(&ai).is_err());
+        for scope in ["assistantGuard", "chat", "staged", "branch"] {
+            request.scope.kind = scope.into();
+            assert!(request.validate_task(&ai).is_err());
+        }
+        request.task = Some("risk".into());
+        request.scope.kind = "staged".into();
+        request.route.agent = "codex".into();
+        request.route.model = "global".into();
+        assert!(request.validate_task(&ai).is_err());
+        request.route.effort = "high".into();
+        assert!(request.validate_task(&ai).is_ok());
     }
 
     #[test]

@@ -58,6 +58,7 @@ export function prepareConnectionTest(
   allowed: boolean,
   t: (key: Key) => string,
   scope: 'default' | 'provider',
+  draftId = '',
 ) {
   button.dataset.aiTestKey = JSON.stringify([
     scope,
@@ -65,6 +66,7 @@ export function prepareConnectionTest(
     route.provider,
     route.model,
     route.effort,
+    draftId,
   ])
   button.dataset.aiTestAllowed = String(allowed)
   button.dataset.aiTestWaiting = t('等待 AI 回复')
@@ -103,14 +105,8 @@ export async function runConnectionTest(
       conversation: false,
       providerConfig,
     }
-    try {
-      await aiApi.run(request)
-    } catch (error) {
-      const detail = errorMessage(error).toLocaleLowerCase()
-      if (!route.model || !detail.includes('model')) throw error
-      await aiApi.run({ ...request, route: { ...route, model: '' } })
-    }
-    await afterSuccess?.()
+    await aiApi.run(request)
+    if (started === generation) await afterSuccess?.()
     results.set(key, { status: 'success' })
   } catch (error) {
     results.set(key, { status: 'error', detail: errorMessage(error) })

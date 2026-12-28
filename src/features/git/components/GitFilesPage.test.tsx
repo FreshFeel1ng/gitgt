@@ -310,8 +310,8 @@ describe('Git file status workflow', () => {
       staged: [{ path: 'already-staged.txt', status: 'M' }],
       untracked: [{ path: 'new-file.txt', status: '?' }],
     }
-    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(undefined)
-    const unstage = vi.spyOn(useGit.getState(), 'unstage').mockResolvedValue(undefined)
+    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(true)
+    const unstage = vi.spyOn(useGit.getState(), 'unstage').mockResolvedValue(true)
     await render()
     const [stagedList, changesList] = host.querySelectorAll('[role="listbox"]')
     const stagedTransfer = createDataTransfer()
@@ -340,7 +340,7 @@ describe('Git file status workflow', () => {
         { path: 'three.txt', status: '?' },
       ],
     }
-    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(undefined)
+    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(true)
     await render()
     const [stagedList, changesList] = host.querySelectorAll('[role="listbox"]')
     const rows = changesList.querySelectorAll<HTMLElement>('[role="option"]')
@@ -366,7 +366,7 @@ describe('Git file status workflow', () => {
       untracked: [{ path: 'plain.txt', status: '?' }],
       conflicts: [{ path: 'conflicted.txt', status: 'UU' }],
     }
-    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(undefined)
+    const stage = vi.spyOn(useGit.getState(), 'stage').mockResolvedValue(true)
     await render()
     const [stagedList, changesList] = host.querySelectorAll('[role="listbox"]')
     const conflictRow = fileRow(changesList, 'conflicted.txt')

@@ -9,6 +9,7 @@ import {
   openAi,
   attachAi,
   aiAttachments,
+  clearAiAttachments,
   aiForegroundActive,
   aiLabel,
   reviewAi,
@@ -390,7 +391,11 @@ it('isolates worktrees across turns, discards late replies and cancels only the 
     expect(run.mock.calls.map(([request]) => request.root)).toEqual([a, b])
     const [first, other] = run.mock.calls.map(([request]) => request.id)
     const stop = document.querySelector<HTMLButtonElement>('.ai-send')!
-    await act(async () => stop.click())
+    await act(async () => {
+      turns.get('first')!.push('before stop')
+      stop.click()
+    })
+    expect(document.querySelector('.ai-live-message')?.textContent).toBe('before stop')
     expect(cancel.mock.calls).toEqual([[first]])
     expect(aiForegroundActive(b)).toBe(true)
     await act(async () => submit(a, 'next'))
@@ -421,6 +426,91 @@ it('isolates worktrees across turns, discards late replies and cancels only the 
     useSettings.setState({ ai: previous })
     vi.restoreAllMocks()
     vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('retries feature requests with their original scope and configured route even with a project model', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const previous = useSettings.getState().ai
+  const settings = normalizeAi({
+    enabled: true,
+    agent: 'codex',
+    model: 'global',
+    taskRoutes: {
+      chat: { agent: 'codex', model: 'default-chat' },
+      error: { agent: 'claude', model: 'deep' },
+    },
+    prompts: { chat: 'chat only' },
+  })
+  useSettings.setState({ ai: settings })
+  const root = '/ai-retry'
+  vi.spyOn(aiApi, 'history').mockResolvedValue({
+    messages: [],
+    usage: [],
+    selection: { agent: 'codex', provider: '', model: 'project', effort: '' },
+  })
+  vi.spyOn(aiApi, 'detect').mockResolvedValue([])
+  vi.spyOn(aiApi, 'models').mockResolvedValue([])
+  vi.spyOn(aiApi, 'context').mockResolvedValue({
+    fingerprint: 'test',
+    estimatedTokens: 1,
+    large: false,
+    truncated: false,
+  })
+  const run = vi.spyOn(aiApi, 'run').mockRejectedValue(new Error('offline'))
+  const container = document.createElement('div')
+  document.body.append(container)
+  const renderer = createRoot(container)
+  try {
+    await act(async () => renderer.render(<AiHost root={root} name="retry" />))
+    await act(async () => openAi(root))
+    for (const kind of ['error', 'staged', 'action', 'conflict'] as const) {
+      await act(async () => openAi(root, { label: kind, prompt: 'test', scope: { kind } }))
+      const request = run.mock.calls.at(-1)![0]
+      expect(request.route.model).toBe(kind === 'error' ? 'deep' : 'global')
+      await act(async () =>
+        document.querySelector<HTMLButtonElement>('.ai-error-row button')!.click(),
+      )
+      const retry = run.mock.calls.at(-1)![0]
+      expect(retry.id).not.toBe(request.id)
+      expect(retry).toEqual({ ...request, id: retry.id })
+    }
+    const file = { kind: 'changes' as const, paths: ['first.ts'] }
+    const second = { kind: 'staged' as const, paths: ['next.ts'] }
+    const submit = () => document.querySelector<HTMLButtonElement>('.ai-send')!.click()
+    await act(async () => attachAi(root, file, 'first.ts'))
+    await act(async () => submit())
+    expect(run.mock.calls.at(-1)![0].route.model).toBe('project')
+    expect(aiAttachments(root).map((item) => item.scope)).toEqual([file])
+    let finish!: () => void
+    run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () =>
+            resolve({ text: 'done', recovered: false, history: { messages: [], usage: [] } })
+        }),
+    )
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('.ai-error-row button')!.click(),
+    )
+    expect(run.mock.calls.at(-1)![0].scope.items).toEqual([file])
+    expect(aiAttachments(root)).toEqual([])
+    await act(async () => attachAi(root, second, 'next.ts'))
+    await act(async () =>
+      document
+        .querySelector('textarea')!
+        .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    )
+    expect(document.querySelector('.ai-queue')?.textContent).toBe('next.ts')
+    await act(async () => finish())
+    await vi.waitFor(() => expect(run.mock.calls.at(-1)![0].scope.items).toEqual([second]))
+  } finally {
+    await act(async () => renderer.unmount())
+    clearAiAttachments(root)
+    container.remove()
+    useSettings.setState({ ai: previous })
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
 })

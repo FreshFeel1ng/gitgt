@@ -169,7 +169,7 @@ async function indexMutation(
   optimistic?: (status: GitStatus) => GitStatus,
 ) {
   const state = useGit.getState()
-  if (state.busy || !open(root)) return
+  if (state.busy || !open(root)) return false
   if (optimistic && state.statuses[root])
     useGit.setState({ statuses: { ...state.statuses, [root]: optimistic(state.statuses[root]) } })
   useGit.setState((current) => ({
@@ -178,8 +178,10 @@ async function indexMutation(
   publishBusyState()
   const previous = indexQueues.get(root) ?? Promise.resolve()
   const next = previous.catch(() => {}).then(run)
+  let completed = false
   const tracked = next
     .then(() => {
+      completed = true
       if (open(root))
         window.dispatchEvent(new CustomEvent('gitgt:operation-success', { detail: root }))
     })
@@ -187,6 +189,7 @@ async function indexMutation(
   indexQueues.set(root, tracked)
   try {
     await tracked
+    return completed
   } finally {
     if (indexQueues.get(root) === tracked) indexQueues.delete(root)
     useGit.setState((current) => {
@@ -234,8 +237,8 @@ type State = {
   forget: (root: string, preserveHandoff?: boolean) => void
   isIndexPending: (root: string) => boolean
   scheduleRefresh: (root?: string) => void
-  stage: (root: string, paths: string[]) => Promise<void>
-  unstage: (root: string, paths: string[]) => Promise<void>
+  stage: (root: string, paths: string[]) => Promise<boolean>
+  unstage: (root: string, paths: string[]) => Promise<boolean>
   discard: (root: string, paths: string[]) => Promise<void>
   discardFiles: (root: string, paths: string[]) => Promise<void>
   discardAllChanges: (root: string, selectedPaths?: string[]) => Promise<void>
@@ -557,7 +560,7 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
     })
   },
   stage: async (root, paths) => {
-    await indexMutation(
+    return indexMutation(
       root,
       'stage',
       () => api.gitStage(root, paths),
@@ -578,7 +581,7 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
     )
   },
   unstage: async (root, paths) => {
-    await indexMutation(
+    return indexMutation(
       root,
       'unstage',
       () => api.gitUnstage(root, paths),
@@ -884,10 +887,7 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
         // Keep background fetch failures out of the UI while retaining the software failure.
         logGitError(error, root, t('git.fetchBranch'))
       }
-    } else
-      await branchMutation(root, 'fetch', () => api.gitFetch(root), true, false, undefined, {
-        condition: 'FETCH',
-      })
+    } else await fetchRepository(root)
   },
   forcePush: (root, onRetry) => pushMutation(root, api.gitForcePush, undefined, onRetry),
   fetchBranch: (root, target) =>
@@ -923,6 +923,24 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
       true,
     ),
 }))
+
+export function fetchRepository(root: string) {
+  return branchMutation(root, 'fetch', () => api.gitFetch(root), true, false, undefined, {
+    condition: 'FETCH',
+  })
+}
+
+export function checkoutBranch(root: string, target: GitBranchTarget) {
+  return branchMutation(
+    root,
+    'checkout',
+    () => api.gitCheckout(root, target.name, target.kind),
+    true,
+    true,
+    undefined,
+    { condition: 'CHECKOUT' },
+  )
+}
 
 export function publishBusyState() {
   const state = useGit.getState()

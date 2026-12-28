@@ -16,6 +16,20 @@ export type AiRoute = {
   model: string
   effort: string
 }
+export const AI_TASKS = [
+  'chat',
+  'commitDraft',
+  'summary',
+  'check',
+  'risk',
+  'conflict',
+  'compare',
+  'error',
+  'action',
+  'assistant',
+] as const
+export type AiTaskKind = (typeof AI_TASKS)[number]
+export type TaskRoutes = Partial<Record<AiTaskKind, Partial<AiRoute>>>
 
 export const AI_PRESETS = {
   gold: ['#805400', '#a32869', '#f4ce77', '#f2a7ce'],
@@ -30,6 +44,8 @@ export const AI_AGENTS = ['codex', 'claude', 'opencode', 'gemini', 'copilot', 'c
 export type AiColor = keyof typeof AI_PRESETS | 'custom'
 export const AI_CONTEXT_DAYS = productPreferences.aiContextDays
 export type AiPreferences = AiRoute & {
+  assistantEnabled: boolean
+  taskRoutes: TaskRoutes
   contextDays: number
   enabled: boolean
   aoraEnabled: boolean
@@ -43,6 +59,8 @@ export type AiPreferences = AiRoute & {
 }
 
 export const DEFAULT_AI: AiPreferences = {
+  assistantEnabled: false,
+  taskRoutes: {},
   enabled: false,
   aoraEnabled: true,
   contextDays: productPreferences.defaultAiContextDays,
@@ -74,6 +92,27 @@ export function validAiColor(value: string) {
 
 export function normalizeAi(value: unknown): AiPreferences {
   const raw = record(value)
+  const taskRoutes: TaskRoutes = { ...record(raw.taskRoutes) }
+  for (const task of AI_TASKS) {
+    const entry = record(taskRoutes[task])
+    delete taskRoutes[task]
+    const route: Partial<AiRoute> = {}
+    if (entry.agent !== undefined) {
+      const agent = AI_AGENTS.find((id) => id === entry.agent)
+      if (!agent) continue
+      route.agent = agent
+    }
+    if (entry.model !== undefined) {
+      const model = string(entry.model, 200)
+      const provider = string(entry.provider, 80)
+      if (model !== entry.model || (entry.provider && (!/^[\w-]+$/.test(provider) || !model)))
+        continue
+      route.model = model
+      route.provider = provider
+    }
+    if (typeof entry.effort === 'string') route.effort = string(entry.effort, 64)
+    if (Object.keys(route).length) taskRoutes[task] = route
+  }
   const prompts = record(raw.prompts)
   const providers: AiProvider[] = []
   for (const candidate of Array.isArray(raw.providers) ? raw.providers.slice(0, 12) : []) {
@@ -110,6 +149,8 @@ export function normalizeAi(value: unknown): AiPreferences {
   const internalReview = agent === 'codex' && !raw.provider && raw.model === 'codex-auto-review'
   return {
     ...raw,
+    assistantEnabled: raw.assistantEnabled === true,
+    taskRoutes,
     enabled: raw.enabled === true,
     aoraEnabled: raw.aoraEnabled !== false,
     contextDays: AI_CONTEXT_DAYS.find((days) => days === raw.contextDays) ?? DEFAULT_AI.contextDays,
@@ -138,6 +179,18 @@ export function normalizeAi(value: unknown): AiPreferences {
 export function aiRoute(settings: AiPreferences): AiRoute {
   const { agent, provider, model, effort } = settings
   return { agent, provider, model, effort }
+}
+
+export function taskRoute(settings: AiPreferences, task: AiTaskKind): AiRoute {
+  const choice = settings.taskRoutes[task]
+  if (!choice) return aiRoute(settings)
+  const inheritModel = !choice.agent && choice.model === undefined
+  return {
+    agent: choice.agent ?? settings.agent,
+    provider: inheritModel ? settings.provider : (choice.provider ?? ''),
+    model: inheritModel ? settings.model : (choice.model ?? ''),
+    effort: choice.effort ?? (inheritModel ? settings.effort : ''),
+  }
 }
 
 export function aiGradient(settings: AiPreferences, dark: boolean) {

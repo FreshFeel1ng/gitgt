@@ -18,6 +18,7 @@ import {
   type AiPreferences,
 } from './preferences'
 import './ai.css'
+import { bindTaskModels, renderTaskModels } from './task-settings'
 
 import {
   discoverAgents,
@@ -76,7 +77,10 @@ export function renderAiSettings(preferences: Preferences) {
     ? `linear-gradient(${textColor},${textColor})`
     : textColor
   const color = labelGradient.match(/#[\da-f]{6}/i)?.[0] ?? '#a32869'
-  const toggle = (field: 'enabled' | 'aoraEnabled' | 'autoCommit' | 'statusBar', label: Key) =>
+  const toggle = (
+    field: 'enabled' | 'aoraEnabled' | 'autoCommit' | 'statusBar' | 'assistantEnabled',
+    label: Key,
+  ) =>
     row(
       (field === 'enabled'
         ? `<span class="ai-enabled-label">${h(t(label))}</span><span class="ai-label-spark" aria-hidden="true">✦</span>`
@@ -96,6 +100,8 @@ export function renderAiSettings(preferences: Preferences) {
     ${row(h(t('选择 Agent')), `<select data-ai-agent disabled aria-label="${h(t('选择 Agent'))}"><option value="">${h(t('选择 Agent'))}</option>${settings.agent ? `<option value="${h(settings.agent)}" selected>${h(settings.agent)}</option>` : ''}</select>`)}
     ${row(h(t('模型')), `<select data-ai-model disabled aria-label="${h(t('模型'))}"><option value="${h(modelValue(settings.provider, settings.model))}">${h(settings.model || t('默认'))}</option></select>`)}
     ${row(h(t('推理强度')), `<select data-ai-effort disabled aria-label="${h(t('推理强度'))}"><option value="">${h(t('默认'))}</option>${['low', 'medium', 'high', 'xhigh', 'max'].map((effort) => `<option value="${effort}" ${settings.effort === effort ? 'selected' : ''}>${h(effortLabel(preferences.locale, effort))}</option>`).join('')}</select>`)}
+    ${renderTaskModels(t, chevron)}
+    ${toggle('assistantEnabled', 'AI 操作助手')}
     ${row(h(t('上下文保留时间')), `<select data-ai-context-days aria-label="${h(t('上下文保留时间'))}">${AI_CONTEXT_DAYS.map((days) => `<option value="${days}" ${settings.contextDays === days ? 'selected' : ''}>${h(translate(preferences.locale, '保留天数', { days: String(days) }))}</option>`).join('')}</select>`)}
     ${toggle('autoCommit', '自动生成提示说明')}${toggle('statusBar', '在状态栏显示 AI Agent 入口')}
     ${row(
@@ -142,7 +148,7 @@ export function bindAiSettings(
   panel.querySelectorAll<HTMLButtonElement>('[data-ai-switch]').forEach((button) =>
     button.addEventListener('click', () => {
       const field = button.dataset.aiSwitch as
-        'enabled' | 'aoraEnabled' | 'autoCommit' | 'statusBar'
+        'enabled' | 'aoraEnabled' | 'autoCommit' | 'statusBar' | 'assistantEnabled'
       const element = document.documentElement
       const transition = settings.enabled ? 'disable' : 'enable'
       if (field === 'enabled') element.dataset.aiLabelTransition = transition
@@ -176,52 +182,9 @@ export function bindAiSettings(
   }
   const setOptions = () => {
     if (!panel.isConnected) return
-    const groups = modelOptions(settings, catalog)
-    if (
-      settings.model &&
-      !groups.some((group) =>
-        group.options.some(
-          (option) => option.id === settings.model && option.provider === settings.provider,
-        ),
-      )
-    ) {
-      groups[0].options.push({
-        id: settings.model,
-        label: settings.model,
-        efforts: [],
-        provider: settings.provider,
-      })
-    }
-    modelSelect.replaceChildren(
-      ...groups.map((group) => {
-        const element = document.createElement('optgroup')
-        element.label = group.label
-        for (const model of group.options) {
-          const option = new Option(
-            model.label || t('默认'),
-            modelValue(model.provider, model.id),
-            false,
-            model.provider === settings.provider && model.id === settings.model,
-          )
-          element.append(option)
-        }
-        return element
-      }),
-    )
-    const available = effortOptions(settings, catalog)
-    effortSelect.replaceChildren(
-      new Option(t('默认'), ''),
-      ...Array.from(new Set([...available, ...(settings.effort ? [settings.effort] : [])])).map(
-        (effort) =>
-          new Option(
-            effortLabel(preferences.locale, effort),
-            effort,
-            false,
-            effort === settings.effort,
-          ),
-      ),
-    )
+    fillModels(settings, catalog, modelSelect, effortSelect, preferences.locale)
   }
+  const updateTasks = bindTaskModels(panel, preferences, save, fillModels)
   const renderAgents = async (force = false) => {
     if (detecting) return
     setDetecting(true)
@@ -242,6 +205,7 @@ export function bindAiSettings(
       const available = options.some((option) => option.value === settings.agent)
       modelSelect.disabled = !available
       effortSelect.disabled = !available
+      updateTasks(result)
       setProviderAgents(new Set(options.map((option) => option.value)))
       if (available) playAiActivation()
       prepareConnectionTest(testButton, testRoute, available, t, 'default')
@@ -310,4 +274,54 @@ export function bindAiSettings(
       ),
     )
   testButton.addEventListener('click', () => void runConnectionTest(testButton, testRoute))
+}
+
+function fillModels(
+  settings: AiPreferences,
+  catalog: AgentModel[],
+  modelSelect: HTMLSelectElement,
+  effortSelect: HTMLSelectElement,
+  locale: Preferences['locale'],
+) {
+  const t = (key: Key) => translate(locale, key)
+  const groups = modelOptions(settings, catalog)
+  if (
+    settings.model &&
+    !groups.some((group) =>
+      group.options.some(
+        (option) => option.id === settings.model && option.provider === settings.provider,
+      ),
+    )
+  ) {
+    groups[0].options.push({
+      id: settings.model,
+      label: settings.model,
+      efforts: [],
+      provider: settings.provider,
+    })
+  }
+  modelSelect.replaceChildren(
+    ...groups.map((group) => {
+      const element = document.createElement('optgroup')
+      element.label = group.label
+      for (const model of group.options) {
+        const option = new Option(
+          model.label || t('默认'),
+          modelValue(model.provider, model.id),
+          false,
+          model.provider === settings.provider && model.id === settings.model,
+        )
+        element.append(option)
+      }
+      return element
+    }),
+  )
+  const available = effortOptions(settings, catalog)
+  effortSelect.replaceChildren(
+    new Option(t('默认'), ''),
+    ...Array.from(new Set([...available, ...(settings.effort ? [settings.effort] : [])])).map(
+      (effort) =>
+        new Option(effortLabel(locale, effort), effort, false, effort === settings.effort),
+    ),
+  )
 }

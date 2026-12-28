@@ -1,7 +1,8 @@
+import { detectedAgents } from './availability'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { translate } from '../../i18n'
 import { normalizeLocale } from '../../shared/locale'
-import type { AiRoute } from './preferences'
+import type { AiRoute, AiTaskKind } from './preferences'
 
 export type AgentInfo = {
   id: string
@@ -29,6 +30,8 @@ export type AiScope = {
     | 'chat'
     | 'error'
     | 'action'
+    | 'assistant'
+    | 'assistantGuard'
   paths?: string[]
   revision?: string
   parent?: string
@@ -71,6 +74,8 @@ export type AiHistory = {
   usage: { day: number; usage: Usage; tasks: number; unknownTasks?: number }[]
 }
 export type AiRequest = {
+  task?: AiTaskKind
+  inheritChat?: boolean
   id: string
   root: string | null
   route: AiRoute
@@ -116,6 +121,15 @@ export const aiApi = {
     replacements: { id: string; content: string }[],
   ) => invoke<void>('git_apply_ai_conflict', { root, rel, fingerprint, replacements }),
   run: (request: AiRequest, onText: (text: string, reset?: boolean) => void = () => {}) => {
+    const agents = detectedAgents()
+    if (
+      request.task &&
+      agents.length &&
+      !agents.some((item) => item.id === request.route.agent && item.installed && item.supported)
+    ) {
+      void aiApi.cancel(request.id).catch(() => {})
+      return Promise.reject({ code: 'ai.taskUnavailable' })
+    }
     const events = new Channel<{ text: string; reset?: boolean }>()
     events.onmessage = (event) => onText(event.text, event.reset)
     return invoke<AiReply>('ai_run', { request, events })
@@ -123,6 +137,8 @@ export const aiApi = {
 }
 
 const diagnostics = {
+  'ai.taskUnavailable': '选择其他任务模型',
+  'ai.targetChanged': '操作目标已变化',
   'ai.busy': '当前项目已有 AI 任务',
   'ai.capacity': 'AI 任务已达并发上限',
   'ai.credentialsMissing': 'Agent 缺少凭据',

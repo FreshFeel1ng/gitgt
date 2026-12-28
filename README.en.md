@@ -36,11 +36,15 @@ GitGT is a lightweight Git desktop client for macOS and Windows. Manage reposito
 
 Screenshots show a fictional repository and responses from a local mock Agent.
 
+In Settings → AI → Task models, choose a lightweight model for commit drafts and a stronger one for risk checks. All ten tasks inherit global settings by default. Enable AI operations separately, switch modes in the chat header and try “Stage all, review risks and draft a commit message.” Confirm each write. High risk or a changed target stops the plan. Complete commits and pushes in the usual GitGT controls.
+
 ## Get started
 
 Download the macOS Universal DMG, Windows x64 EXE from Releases. **Git must be installed separately**; an existing working installation is sufficient. Install and enable Git LFS only if you need it.
 
 Open an existing repository, clone one or create a repository, then organize projects from Welcome and grouped tabs. Credentials and SSH unlocking remain with system Git, credential managers and agents.
+
+Connection tests check the selected model. Custom providers supply their own model catalogs. With partial staging, commit suggestions follow the staged diff. Retries keep the original task’s settings source, and each queued message has its own attachments.
 
 AI is off by default. Enabling AI automatically detects local Agents. Choose an installed Agent, model and reasoning effort in Settings, use Test to check the connection, then open the project conversation from the Git workspace footer. MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) is on by default and has a separate switch below AI. The companion shows Git and update progress even when AI is off. Its thinking bubble stays visible while an AI task runs in the active project. In the foreground, it greets you with a random gesture every 40 seconds while idle. With AI available, click MeiMei to toggle the conversation. Double-click to change the expression and, in a repository, refresh then fetch with AI on or off. Expand or remove quotes above the composer and queue replies with their attachments while a task runs. Press Tab or double-click to accept a commit suggestion. AI summaries explain the purpose and impact of changes. AI check uses the selected changes and activity records to identify issues and omissions. Branch comparisons focus on committed differences and return a local result when both trees match. Pre-commit review focuses on the impact of staged changes. Cosmetic edits get a brief conclusion and grade. For material risks, the Agent explains triggers and impact. Conflict resolution merges independent edits directly and checks interacting changes for regressions. You must confirm candidates based on summaries, truncated or redacted evidence. Context retention defaults to three days and is configurable. Conversations reuse unchanged project context and support Token usage, compaction and session recovery. Revise Actions scripts through follow-up messages and fill the editable draft. Actual commit draft acceptance, script filling, conflict resolution and patch application inform subsequent project conversations.
 

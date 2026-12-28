@@ -1356,3 +1356,61 @@ body:has(#app[data-runtime-visible='false'])
     transform: var(--gesture-end);
   }
 }
+
+.ai-task-settings {
+  display: grid;
+  grid-template-columns: minmax(90px, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.ai-task-settings :is(.select-control, select) {
+  min-width: 0;
+  width: 100%;
+}
+.ai-task-settings button,
+[data-reset-tasks] {
+  cursor: pointer;
+}
+.ai-task-settings button:disabled,
+[data-reset-tasks]:disabled {
+  cursor: not-allowed;
+}
+@media (max-width: 780px) {
+  .ai-task-settings {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .ai-task-settings > span {
+    grid-column: 1 / 3;
+  }
+  .ai-task-settings > button {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+}
+
+.ai-plan .ai-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ai-plan .ai-decision {
+  flex-shrink: 0;
+}
+.ai-small[aria-pressed='true'] {
+  background: var(--c-panel-alt);
+  color: var(--ai-color);
+}
+
+.ai-plan .ai-decision .ai-message {
+  max-height: 160px;
+  overflow: auto;
+}
+.ai-plan .ai-decision strong {
+  overflow-wrap: anywhere;
+}
+.ai-plan + .ai-composer .ai-row {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

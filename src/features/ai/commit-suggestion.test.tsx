@@ -82,6 +82,8 @@ it('suspends automatic work while unfocused, cancels obsolete reads and reuses a
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(context).toHaveBeenCalledTimes(3)
     expect(run).toHaveBeenCalledTimes(1)
+    expect(cancel).toHaveBeenCalledWith(context.mock.calls[2][2])
+    expect(cancel).not.toHaveBeenCalledWith(run.mock.calls[0][0].id)
     expect(host.textContent).toBe('fix: demo')
   } finally {
     await act(async () => renderer.unmount())
@@ -187,7 +189,8 @@ it('reuses a draft when unchanged content moves between the index and worktree',
     await act(async () => emitIdle(project))
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(run).toHaveBeenCalledTimes(4)
-    expect(unlisten).toHaveBeenCalledTimes(1)
+    // The waiting listener and the successful retry both release immediately.
+    expect(unlisten).toHaveBeenCalledTimes(2)
     expect(host.textContent).toBe('fix: demo')
   } finally {
     await act(async () => renderer.unmount())

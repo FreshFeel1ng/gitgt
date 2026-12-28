@@ -637,55 +637,69 @@ pub async fn codex_native_models(config: Value, mut catalog: Value) -> Value {
             && url.username().is_empty()
             && url.password().is_none()
     }) {
-        if let Ok(client) = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(5))
-            .build()
+        if let Some(models) = endpoint_catalog(
+            base,
+            headers,
+            catalog.as_array().map(Vec::as_slice).unwrap_or_default(),
+        )
+        .await
         {
-            let path = base.path().trim_end_matches('/');
-            let mut candidates = vec![format!("{path}/models")];
-            if !path.ends_with("/v1") {
-                candidates.push(format!("{path}/v1/models"));
-            }
-            if base
-                .host_str()
-                .is_some_and(|host| host.ends_with(".maas.aliyuncs.com"))
-            {
-                candidates.push("/api/v1/models".into());
-            }
-            for candidate in candidates.into_iter().take(3) {
-                let mut url = base.clone();
-                url.set_path(&candidate);
-                url.set_fragment(None);
-                let Ok(mut response) = client.get(url).headers(headers.clone()).send().await else {
-                    break;
-                };
-                if !response.status().is_success() {
-                    continue;
-                }
-                let mut bytes = Vec::new();
-                while let Ok(Some(chunk)) = response.chunk().await {
-                    if bytes.len() + chunk.len() > 1024 * 1024 {
-                        bytes.clear();
-                        break;
-                    }
-                    bytes.extend_from_slice(&chunk);
-                }
-                if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
-                    let models = provider_models(
-                        &body,
-                        catalog.as_array().map(Vec::as_slice).unwrap_or_default(),
-                    );
-                    if !models.is_empty() {
-                        catalog = json!(models);
-                        break;
-                    }
-                }
-            }
+            catalog = models;
         }
     }
     add_configured_model(catalog, configured)
 }
+
+async fn endpoint_catalog(
+    base: reqwest::Url,
+    headers: reqwest::header::HeaderMap,
+    cli_models: &[Value],
+) -> Option<Value> {
+    if let Ok(client) = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(5))
+        .build()
+    {
+        let path = base.path().trim_end_matches('/');
+        let mut candidates = vec![format!("{path}/models")];
+        if !path.ends_with("/v1") {
+            candidates.push(format!("{path}/v1/models"));
+        }
+        if base
+            .host_str()
+            .is_some_and(|host| host.ends_with(".maas.aliyuncs.com"))
+        {
+            candidates.push("/api/v1/models".into());
+        }
+        for candidate in candidates.into_iter().take(3) {
+            let mut url = base.clone();
+            url.set_path(&candidate);
+            url.set_fragment(None);
+            let Ok(mut response) = client.get(url).headers(headers.clone()).send().await else {
+                break;
+            };
+            if !response.status().is_success() {
+                continue;
+            }
+            let mut bytes = Vec::new();
+            while let Ok(Some(chunk)) = response.chunk().await {
+                if bytes.len() + chunk.len() > 1024 * 1024 {
+                    bytes.clear();
+                    break;
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            if let Ok(body) = serde_json::from_slice::<Value>(&bytes) {
+                let models = provider_models(&body, cli_models);
+                if !models.is_empty() {
+                    return Some(json!(models));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn add_configured_model(mut catalog: Value, model: Option<&str>) -> Value {
     if let (Some(model), Some(models)) = (model, catalog.as_array_mut()) {
         if !models.iter().any(|entry| entry["id"] == model) {
@@ -721,18 +735,10 @@ pub fn set_secret(app: &tauri::AppHandle, id: &str, secret: &str) -> AppResult<(
     }
 }
 
-pub fn configure_provider(
+fn provider_connection(
     app: &tauri::AppHandle,
-    command: &mut Command,
-    route: &Route,
-    provider: Option<&Provider>,
-) -> AppResult<()> {
-    if route.provider.is_empty() {
-        return Ok(());
-    }
-    let provider = provider
-        .filter(|provider| provider.id == route.provider && provider.supports_agent(&route.agent))
-        .ok_or_else(|| AppError::new("Selected model provider is unavailable."))?;
+    provider: &Provider,
+) -> AppResult<(reqwest::Url, String)> {
     let base = reqwest::Url::parse(&provider.base_url)
         .map_err(|_| AppError::new("Invalid model provider URL."))?;
     if !matches!(base.scheme(), "http" | "https")
@@ -755,6 +761,60 @@ pub fn configure_provider(
             Err(_) => return Err(AppError::c("ai.credentialsMissing")),
         }
     };
+    Ok((base, key))
+}
+
+/// A custom provider must never inherit model IDs from the local Agent's default account.
+pub async fn custom_models(
+    app: tauri::AppHandle,
+    provider: Provider,
+    agent: String,
+) -> AppResult<Value> {
+    if !matches!(agent.as_str(), "codex" | "claude" | "opencode") {
+        return Err(AppError::c("ai.providerUnsupported"));
+    }
+    let (base, key) =
+        tauri::async_runtime::spawn_blocking(move || provider_connection(&app, &provider))
+            .await
+            .map_err(|_| AppError::new("Agent model discovery failed."))??;
+    custom_catalog(base, &agent, key).await
+}
+
+async fn custom_catalog(base: reqwest::Url, agent: &str, key: String) -> AppResult<Value> {
+    let mut headers = reqwest::header::HeaderMap::new();
+    if !key.is_empty() {
+        let (name, value) = if agent == "claude" {
+            headers.insert(
+                "anthropic-version",
+                reqwest::header::HeaderValue::from_static("2023-06-01"),
+            );
+            ("x-api-key", key)
+        } else {
+            ("authorization", format!("Bearer {key}"))
+        };
+        let mut value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|_| AppError::c("ai.credentialsRejected"))?;
+        value.set_sensitive(true);
+        headers.insert(name, value);
+    }
+    Ok(endpoint_catalog(base, headers, &[])
+        .await
+        .unwrap_or_else(|| json!([])))
+}
+
+pub fn configure_provider(
+    app: &tauri::AppHandle,
+    command: &mut Command,
+    route: &Route,
+    provider: Option<&Provider>,
+) -> AppResult<()> {
+    if route.provider.is_empty() {
+        return Ok(());
+    }
+    let provider = provider
+        .filter(|provider| provider.id == route.provider && provider.supports_agent(&route.agent))
+        .ok_or_else(|| AppError::new("Selected model provider is unavailable."))?;
+    let (base, key) = provider_connection(app, provider)?;
     match route.agent.as_str() {
         "codex" => {
             command.args([
@@ -868,6 +928,52 @@ env_key = "CUSTOM_KEY"
         std::fs::write(&path, "invalid = [").unwrap();
         assert!(codex_env_names(&dir).is_empty());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn custom_catalog_reads_only_the_tested_endpoint_and_adapter() {
+        use std::io::{BufRead, BufReader, Write};
+        crate::initialize_tls();
+        for agent in ["codex", "opencode", "claude"] {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}/relay/v1", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let request = BufReader::new(&socket)
+                    .lines()
+                    .map(Result::unwrap)
+                    .take_while(|line| !line.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .to_lowercase();
+                let body = r#"{"data":[{"id":"relay-only"},{"id":"relay-only"}]}"#;
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
+                request
+            });
+            let models = tauri::async_runtime::block_on(custom_catalog(
+                base.parse().unwrap(),
+                agent,
+                "fixture".into(),
+            ))
+            .unwrap();
+            assert_eq!(models[0]["id"], "relay-only");
+            assert_eq!(models.as_array().unwrap().len(), 1);
+            let request = server.join().unwrap();
+            assert!(request.starts_with("get /relay/v1/models "));
+            assert_eq!(request.contains("x-api-key: fixture"), agent == "claude");
+            assert_eq!(
+                request.contains("authorization: bearer fixture"),
+                agent != "claude"
+            );
+        }
     }
 
     #[test]
