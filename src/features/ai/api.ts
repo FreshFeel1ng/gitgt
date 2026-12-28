@@ -122,6 +122,8 @@ export const aiApi = {
 }
 
 const diagnostics = {
+  'ai.busy': '当前项目已有 AI 任务',
+  'ai.capacity': 'AI 任务已达并发上限',
   'ai.credentialsMissing': 'Agent 缺少凭据',
   'ai.credentialsRejected': 'Agent 认证失败',
   'ai.sensitiveDiagnostic': 'Agent 敏感错误',

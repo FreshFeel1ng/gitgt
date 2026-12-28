@@ -126,6 +126,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   } | null>(null)
   const [palette, setPalette] = useState(0)
   const taskId = useRef('')
+  const latestTurn = useRef('')
   const activeSince = useRef(0)
   const queueRef = useRef<QueuedTask[]>([])
   const queueTimer = useRef<number | undefined>(undefined)
@@ -259,6 +260,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     }
     const id = crypto.randomUUID()
     taskId.current = id
+    latestTurn.current = id
     setAiForeground(root, id, task.scope.kind)
     setActive(id)
     activeSince.current = Date.now()
@@ -324,7 +326,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           decisionRef.current = value
           setDecision(value)
         })
-        if (answer === 'cancel' || !alive.current || taskId.current !== id) return
+        if (!alive.current || taskId.current !== id) return
+        if (answer === 'cancel') {
+          void aiApi.cancel(id).catch(() => {})
+          return
+        }
         full = answer === 'full'
       }
       const partial = !full || context.truncated || context.omitted
@@ -512,7 +518,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     let disposed = false
     let unlistenHistory: (() => void) | undefined
     void listen<string>('gitgt:ai-history', (event) => {
-      if (event.payload === root && openRef.current && !taskId.current) load()
+      if (event.payload === root && openRef.current && !taskId.current && !compactingRef.current)
+        load()
     })
       .then((unlisten) => {
         if (disposed) unlisten()
@@ -539,11 +546,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       window.removeEventListener(AI_BUSY_EVENT, busy)
       window.removeEventListener('gitgt:palette', theme)
       decisionRef.current?.resolve('cancel')
-      if (taskId.current) {
-        setAiForeground(root, taskId.current, null)
-        void aiApi.cancel(taskId.current).catch(() => {})
-      }
+      const id = taskId.current
       taskId.current = ''
+      if (id) {
+        void aiApi.cancel(id).catch(() => {})
+        setAiForeground(root, id, null)
+      }
     }
     // The event handler reads live settings and route through refs.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -647,15 +655,17 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     setRoute(next)
   }
   const stop = () => {
+    window.clearTimeout(queueTimer.current)
     stopStreamFrame()
     decisionRef.current?.resolve('cancel')
     decisionRef.current = null
     setDecision(null)
-    if (taskId.current) {
-      setAiForeground(root, taskId.current, null)
-      void aiApi.cancel(taskId.current).catch(() => {})
-    }
+    const id = taskId.current
     taskId.current = ''
+    if (id) {
+      void aiApi.cancel(id).catch(() => {})
+      setAiForeground(root, id, null)
+    }
     setActive('')
     setTaskLabel('')
     setNotice(t('AI 回复已停止'))
@@ -664,7 +674,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     const prompt = input.trim()
     if (!prompt && !attachments.length) return
     const effectivePrompt = replyTarget ? `${replyTarget}\n${prompt}` : prompt
-    if (applyingRef.current || compacting) return
+    if (applyingRef.current || compactingRef.current) return
     if (active && queueRef.current.length >= 8) return
     if (actionDraft && prompt && !replyTarget && !attachments.length) {
       const task = actionDraft.task(prompt)
@@ -678,8 +688,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         setQueued([...queueRef.current])
         return
       }
-      void run(task, true).then((success) => {
-        if (!success && alive.current) setInput((value) => value || prompt)
+      const result = run(task, true)
+      const id = latestTurn.current
+      void result.then((success) => {
+        if (!success && alive.current && latestTurn.current === id)
+          setInput((value) => value || prompt)
       })
       return
     }
@@ -704,9 +717,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       consumeAiAttachments(root, attachments)
       return
     }
-    void run(task, true).then((success) => {
+    const result = run(task, true)
+    const id = latestTurn.current
+    void result.then((success) => {
+      if (!alive.current || latestTurn.current !== id) return
       if (success) consumeAiAttachments(root, attachments)
-      else if (alive.current) {
+      else {
         setInput((value) => value || prompt)
         setReplyTarget((value) => value || replyTarget)
       }
@@ -718,11 +734,27 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     const confirmed = await useUi
       .getState()
       .confirm({ title: t('清空对话'), message: t('清空对话') + '?', danger: true })
-    if (!confirmed || taskId.current) return
+    if (!confirmed || !alive.current) return
+    await changeHistory(true)
+  }
+  const changeHistory = async (clear: boolean) => {
+    if (taskId.current || compactingRef.current || applyingRef.current) return
+    const id = crypto.randomUUID()
+    compactingRef.current = true
+    setAiForeground(root, id, 'chat')
+    setCompacting(true)
     try {
       await flushAiBehaviors(root)
+      if (!alive.current) return
       historyRequest.current++
+      if (!clear) {
+        const updated = await aiApi.compact(root)
+        if (alive.current) setHistory(updated)
+        return
+      }
       await aiApi.clear(root)
+      if (!alive.current) return
+      latestTurn.current = ''
       window.clearTimeout(queueTimer.current)
       queueRef.current = []
       setQueued([])
@@ -737,7 +769,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       clearAiActionDraft(root)
       clearAiAttachments(root)
     } catch (error) {
-      setError(errorMessage(error, errorText))
+      if (alive.current) setError(errorMessage(error, errorText))
+    } finally {
+      compactingRef.current = false
+      setAiForeground(root, id, null)
+      if (alive.current) setCompacting(false)
     }
   }
   const style = useMemo(() => {
@@ -822,24 +858,6 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     context && contextWindow
       ? Math.min(100, Math.round((context.used / contextWindow) * 100))
       : null
-  const compact = async () => {
-    if (active || compacting || applyingRef.current) return
-    const id = crypto.randomUUID()
-    compactingRef.current = true
-    setAiForeground(root, id, 'chat')
-    setCompacting(true)
-    try {
-      await flushAiBehaviors(root)
-      historyRequest.current++
-      setHistory(await aiApi.compact(root))
-    } catch (error) {
-      setError(errorMessage(error, errorText))
-    } finally {
-      compactingRef.current = false
-      setAiForeground(root, id, null)
-      if (alive.current) setCompacting(false)
-    }
-  }
   const agentLogo = agentImages[route.agent]
   const agentIcon = agentLogo ? (
     monochromeAgent(route.agent) ? (
@@ -1349,7 +1367,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                       className="ai-small ai-accent"
                       data-tip={t('压缩后继续')}
                       disabled={!!active || compacting || applying || !history.messages.length}
-                      onClick={() => void compact()}
+                      onClick={() => void changeHistory(false)}
                     >
                       {compacting ? t('等待 AI 回复') : t('压缩后继续')}
                     </button>

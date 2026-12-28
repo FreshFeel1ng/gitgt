@@ -11,6 +11,100 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(unix)]
+mod pipes {
+    use std::{
+        io::{self, Read, Write},
+        os::{fd::AsRawFd, unix::net::UnixStream},
+    };
+
+    // A detached helper can keep a pipe open after the Agent exits. Wake all
+    // blocked readers and writers through a shared socket, without polling.
+    pub struct Pipe<T> {
+        inner: T,
+        wake: UnixStream,
+    }
+
+    impl<T: AsRawFd> Pipe<T> {
+        pub fn new(inner: T, wake: UnixStream) -> io::Result<Self> {
+            let fd = inner.as_raw_fd();
+            // The pipe is exclusively owned by this worker.
+            let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
+            if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { inner, wake })
+        }
+
+        fn wait(&self, events: i16) -> io::Result<bool> {
+            let mut fds = [
+                libc::pollfd {
+                    fd: self.wake.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                },
+                libc::pollfd {
+                    fd: self.inner.as_raw_fd(),
+                    events,
+                    revents: 0,
+                },
+            ];
+            loop {
+                // Both descriptors remain owned by self for the duration of poll.
+                if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) } >= 0 {
+                    return Ok(fds[0].revents == 0);
+                }
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    impl<T: Read + AsRawFd> Read for Pipe<T> {
+        fn read(&mut self, data: &mut [u8]) -> io::Result<usize> {
+            while self.wait(libc::POLLIN)? {
+                match self.inner.read(data) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    result => return result,
+                }
+            }
+            Ok(0)
+        }
+    }
+
+    impl<T: Write + AsRawFd> Write for Pipe<T> {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            while self.wait(libc::POLLOUT)? {
+                match self.inner.write(data) {
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    result => return result,
+                }
+            }
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.inner.flush()
+        }
+    }
+}
+
+#[cfg(windows)]
+fn interrupt_io<T>(worker: &JoinHandle<T>) {
+    use std::os::windows::io::{AsRawHandle, RawHandle};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CancelSynchronousIo(thread: RawHandle) -> i32;
+    }
+    // JoinHandle keeps the target thread handle valid for the duration of this call.
+    unsafe {
+        CancelSynchronousIo(worker.as_raw_handle());
+    }
+}
+
 const LINE_LIMIT: usize = 2 * 1024 * 1024;
 const ERROR_LIMIT: usize = 16 * 1024;
 
@@ -34,6 +128,8 @@ fn terminate(child: &mut Child) {
 
 pub struct Process {
     child: Child,
+    #[cfg(unix)]
+    wake: std::os::unix::net::UnixStream,
     input: Option<SyncSender<Vec<u8>>>,
     output: Receiver<AppResult<String>>,
     reader: Option<JoinHandle<()>>,
@@ -48,14 +144,32 @@ impl Process {
             use std::os::unix::process::CommandExt;
             command.process_group(0);
         }
+        #[cfg(unix)]
+        let (wake, signal) = std::os::unix::net::UnixStream::pair()?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()?;
-        let mut stdin = child.stdin.take().expect("piped stdin");
+        let stdin = child.stdin.take().expect("piped stdin");
         let stdout = child.stdout.take().expect("piped stdout");
-        let mut stderr = child.stderr.take().expect("piped stderr");
+        let stderr = child.stderr.take().expect("piped stderr");
+        #[cfg(unix)]
+        let (stdin, stdout, stderr) = match (|| -> std::io::Result<_> {
+            Ok((
+                pipes::Pipe::new(stdin, signal.try_clone()?)?,
+                pipes::Pipe::new(stdout, signal.try_clone()?)?,
+                pipes::Pipe::new(stderr, signal)?,
+            ))
+        })() {
+            Ok(pipes) => pipes,
+            Err(error) => {
+                terminate(&mut child);
+                return Err(error.into());
+            }
+        };
+        let mut stdin = stdin;
+        let mut stderr = stderr;
         let (input, writes) = mpsc::sync_channel::<Vec<u8>>(16);
         let writer = thread::spawn(move || {
             for bytes in writes {
@@ -94,15 +208,20 @@ impl Process {
         });
         let errors = thread::spawn(move || {
             let mut bytes = Vec::new();
-            let _ = stderr
+            if stderr
                 .by_ref()
                 .take(ERROR_LIMIT as u64)
-                .read_to_end(&mut bytes);
-            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+                .read_to_end(&mut bytes)
+                .is_ok()
+            {
+                let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            }
             String::from_utf8_lossy(&bytes).into_owned()
         });
         Ok(Self {
             child,
+            #[cfg(unix)]
+            wake,
             input: Some(input),
             output,
             reader: Some(reader),
@@ -175,6 +294,20 @@ impl Drop for Process {
     fn drop(&mut self) {
         self.close_input();
         terminate(&mut self.child);
+        #[cfg(unix)]
+        let _ = self.wake.shutdown(std::net::Shutdown::Both);
+        #[cfg(windows)]
+        {
+            if let Some(writer) = &self.writer {
+                interrupt_io(writer);
+            }
+            if let Some(reader) = &self.reader {
+                interrupt_io(reader);
+            }
+            if let Some(errors) = &self.errors {
+                interrupt_io(errors);
+            }
+        }
         // Release a reader blocked on the bounded channel before joining the pipes.
         let (_, empty) = mpsc::sync_channel(0);
         drop(std::mem::replace(&mut self.output, empty));
@@ -236,6 +369,24 @@ mod tests {
             .is_err());
         drop(process);
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn shutdown_unblocks_pipes_even_when_a_helper_keeps_the_other_end_open() {
+        use std::os::unix::net::UnixStream;
+        let (wake, signal) = UnixStream::pair().unwrap();
+        let (read, _open) = UnixStream::pair().unwrap();
+        let (write, _unread) = UnixStream::pair().unwrap();
+        let mut read = pipes::Pipe::new(read, signal.try_clone().unwrap()).unwrap();
+        let mut write = pipes::Pipe::new(write, signal).unwrap();
+        let reader = thread::spawn(move || read.read(&mut [0u8; 1]));
+        let writer = thread::spawn(move || write.write_all(&vec![0; 2 * 1024 * 1024]));
+        wake.shutdown(std::net::Shutdown::Both).unwrap();
+        assert_eq!(reader.join().unwrap().unwrap(), 0);
+        assert_eq!(
+            writer.join().unwrap().unwrap_err().kind(),
+            std::io::ErrorKind::BrokenPipe
+        );
     }
 
     #[test]

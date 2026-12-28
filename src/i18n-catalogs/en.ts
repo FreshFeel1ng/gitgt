@@ -40,6 +40,9 @@ export const catalog = {
   'AI 建议已采用': 'AI suggestion applied',
   'AI 已恢复会话': 'AI session restored',
   '正在应用 AI 建议': 'Applying AI suggestion',
+  '当前项目已有 AI 任务':
+    'This project already has an AI task. Wait or stop it in the originating window.',
+  'AI 任务已达并发上限': 'The AI task limit has been reached. Retry after another task finishes.',
   'AI 回复已停止': 'AI response stopped',
   用量未报告的任务: 'Tasks without reported usage',
   默认: 'Default',

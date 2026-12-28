@@ -9,6 +9,7 @@ import {
   openAi,
   attachAi,
   aiAttachments,
+  aiForegroundActive,
   aiLabel,
   reviewAi,
   explainAiExcerpt,
@@ -305,6 +306,90 @@ it('keeps multiline quotes in the composer, supports expansion and removal and p
     container.remove()
     useSettings.setState({ ai: previous })
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('isolates worktrees across turns, discards late replies and cancels only the disposed view', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  vi.spyOn(aiApi, 'history').mockResolvedValue({ messages: [], usage: [] })
+  vi.spyOn(aiApi, 'detect').mockResolvedValue([])
+  vi.spyOn(aiApi, 'models').mockResolvedValue([])
+  vi.spyOn(aiApi, 'context').mockResolvedValue({
+    fingerprint: 'test',
+    estimatedTokens: 10,
+    large: false,
+    truncated: false,
+  })
+  const cancel = vi.spyOn(aiApi, 'cancel').mockResolvedValue(undefined)
+  const turns = new Map<string, { push: (text: string) => void; finish: () => void }>()
+  const run = vi.spyOn(aiApi, 'run').mockImplementation(
+    (request, push) =>
+      new Promise((resolve) => {
+        turns.set(request.prompt.split('\n')[0], {
+          push: push!,
+          finish: () => resolve({ text: request.prompt, recovered: false }),
+        })
+      }),
+  )
+  const previous = useSettings.getState().ai
+  useSettings.setState({ ai: normalizeAi({ enabled: true, agent: 'codex', aoraEnabled: false }) })
+  const container = document.createElement('div')
+  document.body.append(container)
+  const renderer = createRoot(container)
+  const a = '/repo'
+  const b = '/repo/worktree'
+  const submit = (root: string, label: string) =>
+    openAi(root, { label, prompt: label, scope: { kind: 'chat' }, conversation: false })
+  try {
+    await act(async () =>
+      renderer.render(
+        <>
+          <AiHost key={a} root={a} name="A" />
+          <AiHost key={b} root={b} name="B" />
+        </>,
+      ),
+    )
+    await act(async () => {
+      submit(a, 'first')
+      submit(b, 'other')
+    })
+    expect(run.mock.calls.map(([request]) => request.root)).toEqual([a, b])
+    const [first, other] = run.mock.calls.map(([request]) => request.id)
+    const stop = document.querySelector<HTMLButtonElement>('.ai-send')!
+    await act(async () => stop.click())
+    expect(cancel.mock.calls).toEqual([[first]])
+    expect(aiForegroundActive(b)).toBe(true)
+    await act(async () => submit(a, 'next'))
+    await act(async () => {
+      turns.get('first')!.push('stale')
+      turns.get('first')!.finish()
+      turns.get('other')!.push('independent')
+      turns.get('next')!.push('fresh')
+      vi.advanceTimersByTime(32)
+    })
+    expect(aiForegroundActive(a)).toBe(true)
+    expect(document.body.textContent).not.toContain('stale')
+    expect(document.body.textContent).toContain('independent')
+    expect(document.body.textContent).toContain('fresh')
+    await act(async () => renderer.render(<AiHost key={b} root={b} name="B" />))
+    expect(cancel.mock.calls).toEqual([[first], [run.mock.calls[2][0].id]])
+    expect(aiForegroundActive(a)).toBe(false)
+    expect(aiForegroundActive(b)).toBe(true)
+    await act(async () => {
+      turns.get('next')!.finish()
+      turns.get('other')!.finish()
+    })
+    expect(cancel).not.toHaveBeenCalledWith(other)
+    expect(aiForegroundActive(b)).toBe(false)
+  } finally {
+    await act(async () => renderer.unmount())
+    container.remove()
+    useSettings.setState({ ai: previous })
+    vi.restoreAllMocks()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

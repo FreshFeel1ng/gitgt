@@ -310,6 +310,7 @@ impl AppState {
         drop(grants);
         let normalized_root = path.to_string_lossy();
         crate::commands::git_graph::cancel_matching(self, owner, Some(&normalized_root));
+        crate::commands::ai::cancel_root(owner, &normalized_root);
         self.kill_root_tasks(owner, &path);
         if remaining {
             RootRelease::StillHeld

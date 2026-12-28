@@ -1,10 +1,11 @@
+import { listen } from '@tauri-apps/api/event'
 import { useEffect, useRef, useState } from 'react'
 import { errorText, type GitStatus } from '../git/lib/ipc'
 import { useUi } from '../git/store/ui'
 import { isWindowForeground, observeWindowForeground } from '../../lib/application-visibility'
 import type { AiPreferences } from './preferences'
 import { errorMessage, type AiScope } from './api'
-import { aiForegroundActive, bindAutomatic, setAiBackground } from './entry'
+import { aiForegroundActive, bindAutomatic, setAiBackground, useAiForeground } from './entry'
 
 // Only repair model-generated prefixes. Never rewrite a user's draft or a concrete ID.
 export function completeCommitSubject(
@@ -47,6 +48,7 @@ export function useCommitSuggestion(
   available: boolean,
 ) {
   const [foreground, setForeground] = useState(isWindowForeground)
+  const chatting = useAiForeground(root)
   const foregroundRef = useRef(foreground)
   useEffect(
     () =>
@@ -72,11 +74,23 @@ export function useCommitSuggestion(
       validated.current = null
       return
     }
-    setSuggestion('')
     const userRequested = manual.current
+    if (
+      !userRequested &&
+      validated.current &&
+      validated.current.status === status &&
+      validated.current.epoch === epoch &&
+      validated.current.configKey === configKey &&
+      available &&
+      !hasMessage
+    )
+      return
+    setSuggestion('')
+    validated.current = null
     const canGenerate = autoCommit || userRequested
     if (
       !available ||
+      chatting ||
       (!canGenerate && !cache.get(root)?.text) ||
       !agent ||
       hasMessage ||
@@ -87,8 +101,11 @@ export function useCommitSuggestion(
       (!status.staged.length && !status.changes.length && !status.untracked.length)
     )
       return
-    manual.current = false
     let disposed = false
+    let blocked: 'ai.busy' | 'ai.capacity' | undefined
+    let released = false
+    let releasedHere = false
+    let unlisten: (() => void) | undefined
     const id = crypto.randomUUID()
     const cancel = () => {
       disposed = true
@@ -100,12 +117,28 @@ export function useCommitSuggestion(
       }
     }
     const unbind = bindAutomatic(root, cancel)
+    // An overlapping window can own this worktree. Retry only on release, never by polling.
+    void listen<string>('gitgt:ai-idle', ({ payload }) => {
+      if (disposed) return
+      released = true
+      if (payload === root) releasedHere = true
+      if (blocked === 'ai.capacity' || (blocked === 'ai.busy' && payload === root)) {
+        blocked = undefined
+        setRegenerate((value) => value + 1)
+      }
+    })
+      .then((stop) => {
+        if (disposed) stop()
+        else unlisten = stop
+      })
+      .catch(() => {})
     const timer = setTimeout(async () => {
       let fingerprint = ''
       try {
         const { aiApi } = await import('./api')
         if (disposed || !foregroundRef.current || aiForegroundActive(root)) return
         const scope: AiScope = { kind: 'commitDraft' }
+        released = releasedHere = false
         active.current = id
         const context = await aiApi.context(root, scope, id, true)
         if (disposed || !foregroundRef.current || aiForegroundActive(root)) return
@@ -125,6 +158,7 @@ export function useCommitSuggestion(
           return
         }
         if (!canGenerate) return
+        released = releasedHere = false
         setLoading(true)
         setAiBackground(root, id, true)
         const reply = await aiApi.run({
@@ -139,6 +173,7 @@ export function useCommitSuggestion(
           conversation: false,
         })
         if (disposed) return
+        manual.current = false
         const subject = reply.text
           .trim()
           .replace(/^\x60{3}[^\n]*\n|\n\x60{3}$/g, '')
@@ -158,6 +193,14 @@ export function useCommitSuggestion(
         setSuggestion(text)
       } catch (error) {
         if (!disposed) {
+          const code =
+            error && typeof error === 'object' && 'code' in error ? error.code : undefined
+          if (code === 'ai.busy' || code === 'ai.capacity') {
+            if (code === 'ai.busy' ? releasedHere : released) setRegenerate((value) => value + 1)
+            else blocked = code
+            return
+          }
+          manual.current = false
           if (fingerprint) {
             cache.set(root, { fingerprint, text: '', retryAt: Date.now() + 60_000 })
             while (cache.size > 32) cache.delete(cache.keys().next().value!)
@@ -172,6 +215,7 @@ export function useCommitSuggestion(
     }, 450)
     return () => {
       clearTimeout(timer)
+      unlisten?.()
       cancel()
       unbind()
     }
@@ -190,11 +234,14 @@ export function useCommitSuggestion(
     regenerate,
     available,
     foreground,
+    chatting,
   ])
   return {
     loading,
     suggestion:
       foreground &&
+      available &&
+      !hasMessage &&
       validated.current?.status === status &&
       validated.current?.epoch === epoch &&
       validated.current?.configKey === configKey

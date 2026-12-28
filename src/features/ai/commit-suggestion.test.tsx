@@ -1,4 +1,5 @@
 import { act } from 'react'
+import * as events from '@tauri-apps/api/event'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import type { GitStatus } from '../git/lib/ipc'
@@ -6,6 +7,8 @@ import { aiApi, type AiContext } from './api'
 import { completeCommitSubject, useCommitSuggestion } from './commit-suggestion'
 import { normalizeAi } from './preferences'
 import { setAiForeground } from './entry'
+
+vi.mock('@tauri-apps/api/event', { spy: true })
 
 it('suspends automatic work while unfocused, cancels obsolete reads and reuses a fresh matching draft', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -65,6 +68,11 @@ it('suspends automatic work while unfocused, cancels obsolete reads and reuses a
     await act(async () => window.dispatchEvent(new Event('focus')))
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(run).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toBe('fix: demo')
+    await act(async () => setAiForeground('/ai-focus-test', 'first', 'chat'))
+    await act(async () => setAiForeground('/ai-focus-test', 'first', null))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(context).toHaveBeenCalledTimes(2)
     expect(host.textContent).toBe('fix: demo')
     focus.mockReturnValue(false)
     await act(async () => window.dispatchEvent(new Event('blur')))
@@ -156,6 +164,31 @@ it('reuses a draft when unchanged content moves between the index and worktree',
     await act(async () => vi.advanceTimersByTimeAsync(1000))
     expect(context).toHaveBeenCalledTimes(3)
     expect(run).toHaveBeenCalledTimes(2)
+    await act(async () => setAiForeground(project, 'chat', null))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(run).toHaveBeenCalledTimes(3)
+    expect(host.textContent).toBe('fix: demo')
+
+    // A competing window can finish before or after the busy response arrives.
+    let idle!: events.EventCallback<string>
+    const unlisten = vi.fn()
+    vi.mocked(events.listen).mockImplementation(async (_name, handler) => {
+      idle = handler as events.EventCallback<string>
+      return unlisten
+    })
+    context.mockRejectedValueOnce({ code: 'ai.busy' })
+    context.mockResolvedValue({ ...snapshot, draftFingerprint: 'after-chat' })
+    await act(async () => renderer.render(<Probe status={worktree} epoch={5} />))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    const emitIdle = (payload: string) => idle({ event: 'gitgt:ai-idle', id: 1, payload })
+    await act(async () => emitIdle('/unrelated'))
+    await act(async () => vi.advanceTimersByTimeAsync(2000))
+    expect(run).toHaveBeenCalledTimes(3)
+    await act(async () => emitIdle(project))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(run).toHaveBeenCalledTimes(4)
+    expect(unlisten).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toBe('fix: demo')
   } finally {
     await act(async () => renderer.unmount())
     setAiForeground('/ai-stable-draft', 'chat', null)

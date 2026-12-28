@@ -11,6 +11,15 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI worktree isolation and cancellation
+
+On macOS, focused frontend tests used mocked IPC to exercise two concurrent worktrees, stop
+and resend, late replies, view disposal, draft recovery and reuse, and release events. Native
+tests covered per-worktree history locks, request ownership, cancelled slots, preflight gaps and
+pipe shutdown with the peer still open. The Windows pipe interruption binding passed a standalone
+Rust type check. Cross-compiling the app stopped in ring because the Windows SDK headers were
+unavailable. The checks did not exercise installed Agents or Windows runtime behavior.
+
 ## AI review and conflict prompts
 
 Focused tests inspect outgoing prompts and simulate Agent responses for staged review, selected

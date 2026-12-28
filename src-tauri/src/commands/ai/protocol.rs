@@ -739,6 +739,9 @@ pub fn execute(
     interactive: bool,
     baseline: Option<&Usage>,
 ) -> AppResult<Reply> {
+    if cancel.load(std::sync::atomic::Ordering::Acquire) {
+        return Err(AppError::new("Agent request cancelled."));
+    }
     let mut turn = Turn {
         process: start(app, route, provider, root, session, interactive)?,
         cancel,

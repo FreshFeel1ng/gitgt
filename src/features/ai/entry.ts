@@ -115,23 +115,18 @@ export function setAiForeground(root: string, id: string, kind: AiScope['kind'] 
   } else if (foreground.get(root)?.id === id) foreground.delete(root)
   window.dispatchEvent(new CustomEvent(AI_BUSY_EVENT, { detail: root }))
 }
+function subscribeBusy(listener: () => void) {
+  window.addEventListener(AI_BUSY_EVENT, listener)
+  return () => window.removeEventListener(AI_BUSY_EVENT, listener)
+}
+export function useAiForeground(root: string) {
+  return useSyncExternalStore(subscribeBusy, () => aiForegroundActive(root))
+}
 export function useAiRunning(root: string, kind: AiScope['kind']) {
-  return useSyncExternalStore(
-    (listener) => {
-      window.addEventListener(AI_BUSY_EVENT, listener)
-      return () => window.removeEventListener(AI_BUSY_EVENT, listener)
-    },
-    () => foreground.get(root)?.kind === kind,
-  )
+  return useSyncExternalStore(subscribeBusy, () => foreground.get(root)?.kind === kind)
 }
 export function useAiBusy(root: string) {
-  return useSyncExternalStore(
-    (listener) => {
-      window.addEventListener(AI_BUSY_EVENT, listener)
-      return () => window.removeEventListener(AI_BUSY_EVENT, listener)
-    },
-    () => foreground.has(root) || background.has(root),
-  )
+  return useSyncExternalStore(subscribeBusy, () => foreground.has(root) || background.has(root))
 }
 const locations = new Map<string, { path: string; line: number }>()
 export const AI_EVENT = 'gitgt:ai-task'

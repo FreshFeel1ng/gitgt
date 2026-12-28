@@ -1,5 +1,7 @@
 # Unreleased
 
+- Isolate worktree history operations and release cancelled AI tasks, including stops between preflight and execution. Resume interrupted commit drafts after chat and reuse valid suggestions.
+
 - Recheck even small changes against concrete triggers and impact. Separate supported findings from missing evidence and optional improvements.
 - Require confirmation for conflict candidates based on partial evidence. Refine summaries, branch comparisons, error diagnosis and Action drafts.
 

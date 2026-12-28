@@ -1,5 +1,6 @@
 //! Optional local Agent sessions. GitGT owns snapshot collection and applies validated results.
 mod context;
+mod jobs;
 mod process;
 mod protocol;
 mod providers;
@@ -9,21 +10,19 @@ use crate::{
     state::AppState,
 };
 use context::{Context, Scope};
-use parking_lot::{Condvar, Mutex};
+pub use jobs::cancel_owner;
+pub(crate) use jobs::cancel_root;
+use jobs::{history_lock, ActiveJob};
 use protocol::{Event, Reply, Usage};
 use providers::{AgentInfo, Provider, Route};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
     io::Read,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, LazyLock,
-    },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    sync::atomic::Ordering,
+    time::{SystemTime, UNIX_EPOCH},
 };
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager, State, Window};
 
@@ -161,116 +160,6 @@ fn enabled_settings(preferences: &Value) -> AppResult<Value> {
         return Err(AppError::new("AI functionality is disabled."));
     }
     Ok(ai)
-}
-
-struct Job {
-    owner: String,
-    id: String,
-    cancel: Arc<AtomicBool>,
-    background: bool,
-}
-static ACTIVE: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
-static JOB_FINISHED: Condvar = Condvar::new();
-static HISTORY_LOCK: Mutex<()> = Mutex::new(());
-const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(30);
-const CONTEXT_CACHE_LIMIT: usize = 8;
-
-struct CachedContext {
-    created: Instant,
-    context: Context,
-}
-
-static CONTEXT_CACHE: LazyLock<Mutex<HashMap<String, CachedContext>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-fn cache_context(request_id: &str, context: &Context) {
-    let now = Instant::now();
-    let mut cache = CONTEXT_CACHE.lock();
-    cache.retain(|_, entry| now.duration_since(entry.created) < CONTEXT_CACHE_TTL);
-    while cache.len() >= CONTEXT_CACHE_LIMIT {
-        let Some(oldest) = cache
-            .iter()
-            .min_by_key(|(_, entry)| entry.created)
-            .map(|(id, _)| id.clone())
-        else {
-            break;
-        };
-        cache.remove(&oldest);
-    }
-    cache.insert(
-        request_id.to_owned(),
-        CachedContext {
-            created: now,
-            context: context.clone(),
-        },
-    );
-}
-
-fn take_cached_context(request_id: &str, fingerprint: &str) -> Option<Context> {
-    let mut cache = CONTEXT_CACHE.lock();
-    let entry = cache.remove(request_id)?;
-    if entry.created.elapsed() >= CONTEXT_CACHE_TTL
-        || (!fingerprint.is_empty() && entry.context.fingerprint != fingerprint)
-    {
-        return None;
-    }
-    Some(entry.context)
-}
-
-struct ActiveJob {
-    root: String,
-    id: String,
-    cancel: Arc<AtomicBool>,
-}
-impl ActiveJob {
-    fn new(root: String, owner: &str, id: String, background: bool) -> AppResult<Self> {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        let mut active = ACTIVE.lock();
-        while let Some(job) = active.get(&root) {
-            if background || Instant::now() >= deadline {
-                break;
-            }
-            if job.background {
-                job.cancel.store(true, Ordering::Release);
-            } else if !job.cancel.load(Ordering::Acquire) {
-                break;
-            }
-            // Let the previous process finish cleanup before admitting the next turn.
-            JOB_FINISHED.wait_until(&mut active, deadline);
-        }
-        if id.len() > 100 || id.is_empty() || active.len() >= 3 || active.contains_key(&root) {
-            return Err(AppError::new(
-                "An AI task is already running. Stop it or wait for it to finish.",
-            ));
-        }
-        let cancel = Arc::new(AtomicBool::new(false));
-        active.insert(
-            root.clone(),
-            Job {
-                owner: owner.to_owned(),
-                id: id.clone(),
-                cancel: cancel.clone(),
-                background,
-            },
-        );
-        Ok(Self { root, id, cancel })
-    }
-}
-impl Drop for ActiveJob {
-    fn drop(&mut self) {
-        let mut active = ACTIVE.lock();
-        if active.get(&self.root).is_some_and(|job| job.id == self.id) {
-            active.remove(&self.root);
-            JOB_FINISHED.notify_all();
-        }
-    }
-}
-pub fn cancel_owner(owner: Option<&str>) {
-    for job in ACTIVE.lock().values() {
-        if owner.is_none_or(|owner| owner == job.owner) {
-            job.cancel.store(true, Ordering::Release);
-        }
-    }
 }
 
 fn storage_dir(app: &AppHandle) -> AppResult<PathBuf> {
@@ -829,20 +718,21 @@ pub async fn ai_context(
         let job = ActiveJob::new(
             root.to_string_lossy().into_owned(),
             window.label(),
-            request_id.clone(),
+            request_id,
             background,
-        )?;
-        let mut context = context::collect(&app, &root, &scope, Some(&job.cancel))?;
-        if job.cancel.load(Ordering::Acquire) {
-            return Err(AppError::c("git.readCancelled"));
-        }
+        )?
+        .notify_on_release(&app);
+        let collected = context::collect(&app, &root, &scope, Some(&job.cancel));
+        job.check_active()?;
+        let mut context = collected?;
         if carry_history.unwrap_or(!background) {
-            let _lock = HISTORY_LOCK.lock();
+            let lock = history_lock(&root);
+            let _lock = lock.lock();
             let history = load(&app, &root, age)?;
             context.carry_tokens =
                 (history.recent().len() + history.behavior_context(0).len()).div_ceil(3);
         }
-        cache_context(&request_id, &context);
+        job.cache_context(scope, &context)?;
         Ok(context)
     })
     .await
@@ -857,7 +747,8 @@ pub fn ai_history(
 ) -> AppResult<Conversation> {
     let age = history_age_ms(&enabled(&app)?);
     let root = state.authorize_window(window.label(), &root)?;
-    let _lock = HISTORY_LOCK.lock();
+    let lock = history_lock(&root);
+    let _lock = lock.lock();
     load(&app, &root, age)
 }
 #[tauri::command(async)]
@@ -874,7 +765,8 @@ pub fn ai_record_behavior(
         return Err(AppError::new("AI behavior exceeds its limit."));
     }
     let root = state.authorize_window(window.label(), &root)?;
-    let _lock = HISTORY_LOCK.lock();
+    let lock = history_lock(&root);
+    let _lock = lock.lock();
     let mut history = load(&app, &root, age)?;
     history.record_behavior(kind, &detail);
     save(&app, &root, &mut history, age)
@@ -893,11 +785,15 @@ pub fn ai_compact(
         window.label(),
         format!("compact:{}", now()),
         false,
-    )?;
-    let _lock = HISTORY_LOCK.lock();
+    )?
+    .notify_on_release(&app);
+    let lock = history_lock(&root);
+    let _lock = lock.lock();
     let mut history = load(&app, &root, age)?;
     history.compact();
     save(&app, &root, &mut history, age)?;
+    drop(_lock);
+    let _ = app.emit("gitgt:ai-history", root.to_string_lossy().to_string());
     Ok(history)
 }
 #[tauri::command(async)]
@@ -914,21 +810,22 @@ pub fn ai_clear(
         window.label(),
         format!("clear:{}", now()),
         false,
-    )?;
-    let _lock = HISTORY_LOCK.lock();
+    )?
+    .notify_on_release(&app);
+    let lock = history_lock(&root);
+    let _lock = lock.lock();
     match std::fs::remove_file(file(&app, &root)?) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
     }
+    drop(_lock);
+    let _ = app.emit("gitgt:ai-history", root.to_string_lossy().to_string());
+    Ok(())
 }
 #[tauri::command]
 pub fn ai_cancel(window: Window, id: String) {
-    for job in ACTIVE.lock().values() {
-        if job.owner == window.label() && job.id == id {
-            job.cancel.store(true, Ordering::Release);
-        }
-    }
+    jobs::cancel_request(window.label(), &id);
 }
 #[tauri::command(async)]
 pub fn ai_apply_patch(
@@ -1117,10 +1014,12 @@ fn execute_request(
     let manual_session = request.conversation && request.scope.kind == "chat";
     let carry_history = request.carry_history.unwrap_or(request.conversation);
     let started_at = now();
-    let job = ActiveJob::new(key, window.label(), request.id.clone(), background)?;
+    let job = ActiveJob::new(key, window.label(), request.id.clone(), background)?
+        .notify_on_release(&app);
     let mut history_available = true;
     let mut history = if let Some(root) = &root {
-        let _lock = HISTORY_LOCK.lock();
+        let lock = history_lock(root);
+        let _lock = lock.lock();
         match load(&app, root, age) {
             Ok(history) => history,
             Err(_) if !request.conversation => {
@@ -1158,7 +1057,7 @@ fn execute_request(
     let mut snapshot = String::new();
     let mut snapshot_identity = String::new();
     if let Some(root) = &root {
-        let context = match take_cached_context(&request.id, &request.fingerprint) {
+        let context = match job.take_context(&request.scope, &request.fingerprint) {
             Some(context) => context,
             None => context::collect(&app, root, &request.scope, Some(&job.cancel))?,
         };
@@ -1229,9 +1128,7 @@ fn execute_request(
             &history.behavior_context(history.observed_behavior),
         )
     };
-    if job.cancel.load(Ordering::Acquire) {
-        return Err(AppError::new("Agent request cancelled."));
-    }
+    job.check_active()?;
     let runtime_root = if manual_session && request.route.agent == "codex" && root.is_some() {
         root.clone().expect("checked root")
     } else {
@@ -1254,6 +1151,7 @@ fn execute_request(
             None
         },
     );
+    job.check_active()?;
     let mut result = match result {
         Err(ref error)
             if !session.is_empty()
@@ -1284,9 +1182,7 @@ fn execute_request(
         }
         result => result?,
     };
-    if job.cancel.load(Ordering::Acquire) {
-        return Err(AppError::new("Agent request cancelled."));
-    }
+    job.check_active()?;
     result.history_saved = true;
     if let Some(root) = &root {
         if !history_available {
@@ -1294,9 +1190,11 @@ fn execute_request(
             result.session.clear();
             return Ok(result);
         }
-        let _lock = HISTORY_LOCK.lock();
+        let lock = history_lock(root);
+        let _lock = lock.lock();
         // Feedback may arrive while the Agent is running. Preserve events written after
         // the prompt snapshot; only mark the captured cursor as delivered.
+        job.check_active()?;
         let Ok(latest) = load(&app, root, age) else {
             result.history_saved = false;
             result.session.clear();
@@ -1353,6 +1251,7 @@ fn execute_request(
             if request.conversation {
                 result.history = Some(history.into());
             }
+            drop(_lock);
             let _ = app.emit("gitgt:ai-history", root.to_string_lossy().to_string());
         }
     }
@@ -1450,44 +1349,6 @@ mod tests {
         request.conversation = true;
         request.scope.kind = "staged".into();
         assert!(validate_route(&ai, &request.route, request.allows_agent_override()).is_err());
-    }
-    #[test]
-    fn foreground_turn_preempts_draft_and_waits_for_cancelled_turn_cleanup() {
-        let project = format!("priority:{}", uuid::Uuid::new_v4());
-        for background in [true, false] {
-            let previous =
-                ActiveJob::new(project.clone(), "window", "previous".into(), background).unwrap();
-            if !background {
-                previous.cancel.store(true, Ordering::Release);
-            }
-            let cleanup = std::thread::spawn(move || {
-                let deadline = Instant::now() + Duration::from_secs(2);
-                while !previous.cancel.load(Ordering::Acquire) {
-                    assert!(Instant::now() < deadline);
-                    std::thread::yield_now();
-                }
-            });
-            let next = ActiveJob::new(project.clone(), "window", "chat".into(), false).unwrap();
-            cleanup.join().unwrap();
-            assert!(!next.cancel.load(Ordering::Acquire));
-            assert!(ActiveJob::new(project.clone(), "window", "draft".into(), true).is_err());
-        }
-    }
-
-    #[test]
-    fn shared_worktree_jobs_are_serialized_across_windows_and_other_worktrees_are_independent() {
-        let project = format!("test-project:{}", now());
-        let worktree = format!("{project}/worktree");
-        let main = ActiveJob::new(project.clone(), "test-main", "chat".into(), false).unwrap();
-        assert!(ActiveJob::new(project.clone(), "test-secondary", "chat".into(), false).is_err());
-        let other =
-            ActiveJob::new(worktree.clone(), "test-secondary", "chat".into(), false).unwrap();
-        cancel_owner(Some("test-secondary"));
-        assert!(other.cancel.load(Ordering::Acquire));
-        assert!(!main.cancel.load(Ordering::Acquire));
-        drop(other);
-        drop(main);
-        assert!(ActiveJob::new(project, "test-secondary", "next".into(), false).is_ok());
     }
     #[test]
     fn compact_keeps_display_and_usage_releases_native_context_and_avoids_reinjecting_old_turns() {

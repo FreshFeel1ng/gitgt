@@ -34,6 +34,12 @@ manual generation can retry immediately. The completed transcript is memoized wh
 response text refreshes on animation frames. Model redetection invalidates earlier in-flight catalog
 cache writes.
 
+Up to three AI tasks can run across worktrees. A worktree serializes its own history operations,
+including across windows. Preflight snapshots are scoped to the window, worktree, request, scope
+and fingerprint. A bounded cancellation record covers the gap between preflight and execution.
+Cancellation wakes blocked pipe workers before joining them. A blocked draft retries on release,
+without polling, and reuses an unchanged draft after a chat.
+
 Automatic AI discovery and commit suggestions require the active, focused, visible window.
 Visibility changes cancel delayed drafts and in-flight automatic AI requests; restored focus
 revalidates cached suggestions against the current change fingerprint. Native hide/minimize
