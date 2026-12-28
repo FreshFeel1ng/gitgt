@@ -527,6 +527,7 @@ export function GitGraphView({
   const visibleFiles = filesKey === selectedFilesKey ? files : []
   const visibleFileEntry = visibleFiles.find((item) => item.path === file)
   const visibleFile = visibleFileEntry?.path ?? ''
+  const image = isImagePath(visibleFile)
   const filesLoading = Boolean(
     selected && selected !== '*' && (!selectedDetail || filesKey !== selectedFilesKey),
   )
@@ -1883,7 +1884,7 @@ export function GitGraphView({
     setPatch('')
     setDiffError('')
     setDiffKey('')
-    if (suspended || !visibleFile || !selected) return
+    if (suspended || !visibleFile || !selected || image) return
     let alive = true
     const id = `diff:${crypto.randomUUID()}`
     const read =
@@ -3243,7 +3244,7 @@ export function GitGraphView({
                 }))}
               />
             ) : null}
-            {!isImagePath(visibleFile) ? (
+            {!image ? (
               <Picker
                 label={t('diff.view')}
                 hideLabel
@@ -3257,7 +3258,7 @@ export function GitGraphView({
               />
             ) : null}
           </div>
-          {!suspended && visibleFile && isImagePath(visibleFile) ? (
+          {!suspended && image ? (
             <Suspense fallback={<span>{t('diff.loading')}</span>}>
               <GitImagePreview
                 root={root}

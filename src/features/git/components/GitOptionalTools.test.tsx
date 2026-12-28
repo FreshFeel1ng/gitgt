@@ -149,6 +149,7 @@ it('disables automatic capitalization for Git-flow branch names and prefixes', a
   }
 })
 it('previews an old file revision at its historical name and cancels reads on close', async () => {
+  await import('./GitImagePreview')
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -167,9 +168,19 @@ it('previews an old file revision at its historical name and cancels reads on cl
     previousPath: null,
     status: 'M',
   }
+  const image = {
+    ...entry,
+    subject: 'Original image',
+    sha: entry.parents[0],
+    parents: [],
+    path: 'icon.JPEG',
+  }
+  const compare = vi
+    .spyOn(api, 'gitImageComparison')
+    .mockImplementation(() => new Promise(() => {}))
   const history = vi
     .spyOn(api, 'gitFileHistory')
-    .mockResolvedValue({ entries: [entry], anchor: entry.sha, hasMore: false })
+    .mockResolvedValue({ entries: [entry, image], anchor: entry.sha, hasMore: false })
   const diff = vi
     .spyOn(api, 'gitGraphDiff')
     .mockResolvedValue({ patch: '', binary: false, truncated: false })
@@ -203,9 +214,17 @@ it('previews an old file revision at its historical name and cancels reads on cl
     )
     expect(view.host.textContent).toContain(t('git.graph.commitDate'))
     expect(view.host.textContent).not.toContain(t('git.graph.committer'))
+    await act(async () =>
+      view.host.querySelector<HTMLElement>(`[title="${image.subject}"]`)!.click(),
+    )
+    await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce())
+    expect(compare.mock.calls[0].slice(2, 6)).toEqual([image.path, image.sha, null, null])
+    expect(detail).toHaveBeenCalledWith('/fixture', expect.any(String), image.sha)
+    expect(diff).toHaveBeenCalledOnce()
   } finally {
     await view.close()
   }
   expect(cancel).toHaveBeenCalledWith(expect.stringMatching(/^file-diff:/))
   expect(cancel).toHaveBeenCalledWith(expect.stringMatching(/^file-history-detail:/))
+  expect(cancel).toHaveBeenCalledWith(compare.mock.calls[0][1])
 })

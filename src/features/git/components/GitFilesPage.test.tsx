@@ -177,7 +177,58 @@ function fileRow(list: Element, path: string) {
     row.textContent?.includes(path),
   )!
 }
+const statusListProps = () => ({
+  selected: new Set<string>(),
+  conflicts: new Set<string>(),
+  staged: false,
+  disabled: false,
+  onSelect: vi.fn(),
+  onToggle: vi.fn(),
+  onSelectAll: vi.fn(),
+  onMenu: vi.fn(),
+  onDropFiles: vi.fn(),
+})
 describe('Git file status workflow', () => {
+  it('compares images directly across conflict, staged and working selections and refreshes', async () => {
+    await import('./GitImagePreview')
+    const compare = vi.spyOn(api, 'gitImageComparison').mockResolvedValue({
+      mime: 'image/png',
+      before: { data: null, skipped: true },
+      after: { data: null, skipped: false },
+    })
+    status = {
+      ...blank(),
+      conflicts: [{ path: 'conflict.svg', status: 'UU' }],
+      staged: [{ path: 'new.webp', originalPath: 'old.webp', status: 'R' }],
+      changes: [
+        { path: 'deleted.PNG', status: 'D' },
+        { path: 'notes.txt', status: 'M' },
+      ],
+    }
+    await render()
+    await vi.waitFor(() => expect(host.textContent).toContain(t('diff.previewSkipped')))
+    expect(api.gitConflictPreview).toHaveBeenCalledWith(
+      repository,
+      'conflict.svg',
+      expect.any(String),
+    )
+    const [staged, changes] = host.querySelectorAll('[role="listbox"]')
+    await click(fileRow(staged, 'new.webp'))
+    await click(fileRow(changes, 'deleted.PNG'))
+    await act(async () => useTabs.getState().bump(repository))
+    expect(compare.mock.calls.map((call) => call.slice(2, 6))).toEqual([
+      ['conflict.svg', null, null, false],
+      ['new.webp', null, null, true],
+      ['deleted.PNG', null, null, false],
+      ['deleted.PNG', null, null, false],
+    ])
+    expect(api.gitDiffFull).not.toHaveBeenCalled()
+    await click(fileRow(changes, 'notes.txt'))
+    expect(api.gitDiffFull).toHaveBeenCalledOnce()
+    expect(vi.mocked(api.gitDiffFull).mock.calls[0][1]).toBe('notes.txt')
+    expect(api.gitCancelRead).toHaveBeenCalledWith(compare.mock.calls.at(-1)![1])
+  })
+
   it('centers status marks and file icons in both status and history file lists', async () => {
     status = { ...blank(), untracked: [{ path: 'src/new-file.tsx', status: '?' }] }
     await render()
@@ -211,17 +262,7 @@ describe('Git file status workflow', () => {
       path: `file-${index}.ts`,
       status: 'M',
     }))
-    const props = {
-      selected: new Set<string>(),
-      conflicts: new Set<string>(),
-      staged: false,
-      disabled: false,
-      onSelect: vi.fn(),
-      onToggle: vi.fn(),
-      onSelectAll: vi.fn(),
-      onMenu: vi.fn(),
-      onDropFiles: vi.fn(),
-    }
+    const props = statusListProps()
     await act(async () =>
       renderer.render(
         <GitStatusFiles {...props} files={files} tree={false} initialScrollTop={1403} />,
@@ -273,18 +314,7 @@ describe('Git file status workflow', () => {
       { path: 'root/nested/file.ts', status: 'M' },
       { path: 'root-file.ts', status: 'A' },
     ]
-    const props = {
-      files,
-      selected: new Set<string>(),
-      conflicts: new Set<string>(),
-      staged: false,
-      disabled: false,
-      onSelect: vi.fn(),
-      onToggle: vi.fn(),
-      onSelectAll: vi.fn(),
-      onMenu: vi.fn(),
-      onDropFiles: vi.fn(),
-    }
+    const props = { files, ...statusListProps() }
     await act(async () => renderer.render(<GitStatusFiles {...props} tree />))
     const tree = host.querySelector<HTMLElement>('[role="tree"]')!
     const folder = [...tree.querySelectorAll<HTMLElement>('[role="treeitem"]')].find(

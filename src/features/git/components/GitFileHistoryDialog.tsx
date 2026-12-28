@@ -11,6 +11,7 @@ import { settingsButton } from './SettingsControls'
 import { ContextMenu } from './ContextMenu'
 import { gitFileMenu } from '../lib/gitFileMenu'
 import { useGitFilePresence } from '../lib/useGitFilePresence'
+import { useGitRevisionPreview } from '../lib/useGitRevisionPreview'
 import { absoluteTime } from '../lib/format'
 const ImagePreview = lazy(() => import('./GitImagePreview'))
 
@@ -33,8 +34,11 @@ export default function GitFileHistoryDialog({
     [selected, setSelected] = useState<GitFileHistoryEntry | null>(null),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(false)
-  const [diff, setDiff] = useState<{ patch: string; binary: boolean; truncated: boolean } | null>(
-    null,
+  const { image, diff } = useGitRevisionPreview(
+    root,
+    selected?.sha,
+    selected?.parents[0] ?? null,
+    selected?.path,
   )
   const [detail, setDetail] = useState<{ root: string; commit: GitGraphDetail } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; entry: GitFileHistoryEntry } | null>(
@@ -78,30 +82,20 @@ export default function GitFileHistoryDialog({
     }
   }, [root, rel, revision])
   useEffect(() => {
-    setDiff(null)
     setDetail(null)
     if (!selected) return
     let alive = true
-    const id = `file-diff:${crypto.randomUUID()}`
     const detailId = `file-history-detail:${crypto.randomUUID()}`
-    const report = (error: unknown) => {
-      if (alive && errorCode(error) !== 'git.readCancelled') reportGitError(error, root)
-    }
-    void api
-      .gitGraphDiff(root, id, selected.sha, selected.parents[0] ?? null, selected.path)
-      .then((value) => {
-        if (alive) setDiff(value)
-      })
-      .catch(report)
     void api
       .gitGraphDetail(root, detailId, selected.sha)
       .then((commit) => {
         if (alive) setDetail({ root, commit })
       })
-      .catch(report)
+      .catch((error) => {
+        if (alive && errorCode(error) !== 'git.readCancelled') reportGitError(error, root)
+      })
     return () => {
       alive = false
-      void api.gitCancelRead(id).catch(() => {})
       void api.gitCancelRead(detailId).catch(() => {})
     }
   }, [root, selected])
@@ -179,7 +173,7 @@ export default function GitFileHistoryDialog({
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden rounded border border-line">
-        {selected && /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(selected.path) ? (
+        {selected && image ? (
           <Suspense fallback={null}>
             <ImagePreview
               root={root}

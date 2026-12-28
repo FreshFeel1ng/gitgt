@@ -120,6 +120,7 @@ export function GitFilesPage({ root }: { root: string }) {
   const [lines, setLines] = useState<GitLineSelection[]>([]),
     [view, setView] = useState<'unified' | 'split' | 'blame'>(saved?.diffView ?? 'unified')
   const previewKey = `${root}\0${chosen?.file.path ?? ''}\0${chosen?.staged}`
+  const image = chosen && isImagePath(chosen.file.path)
   const operationMessage = useRef(saved?.operationMessage ?? '')
   const [operationHooks, setOperationHooks] = useState(saved?.operationHooks)
   useEffect(() => {
@@ -485,7 +486,11 @@ export function GitFilesPage({ root }: { root: string }) {
       setSkipped(false)
     }
     setLines([])
-    if (!chosen) return
+    if (!chosen || image) {
+      setLoadedPreview(identity)
+      setLoading(false)
+      return
+    }
     const id = `status-diff:${crypto.randomUUID()}`
     setLoading(true)
     void api
@@ -1249,7 +1254,7 @@ export function GitFilesPage({ root }: { root: string }) {
                   }
                   fallback={t('git.selectFile')}
                 />
-                {!chosen || !isImagePath(chosen.file.path) ? (
+                {!image ? (
                   <Picker
                     label={t('diff.view')}
                     hideLabel
@@ -1335,7 +1340,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 <div className="p-4 text-xs text-muted">{t('diff.loading')}</div>
               ) : !chosen ? (
                 <div className="p-4 text-xs text-muted">{t('git.selectFile')}</div>
-              ) : isImagePath(chosen.file.path) ? (
+              ) : image ? (
                 <Suspense fallback={<span>{t('diff.loading')}</span>}>
                   <GitImagePreview
                     root={root}

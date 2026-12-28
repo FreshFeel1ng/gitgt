@@ -928,6 +928,7 @@ it('loads the final history page directly and scrolls the graph viewport to its 
   }
 })
 it('shows commit metadata immediately and reads files before the detail body resolves', async () => {
+  await import('./GitImagePreview')
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'ResizeObserver',
@@ -1012,8 +1013,13 @@ it('shows commit metadata immediately and reads files before the detail body res
         },
   )
   vi.spyOn(api, 'gitGraphFiles').mockImplementation(async (_root, _id, sha) =>
-    sha === commits[1].sha ? pendingFiles : { files: [], hasMore: false },
+    sha === commits[1].sha
+      ? pendingFiles
+      : { files: [{ path: 'before.jpg', status: 'D' }], hasMore: false },
   )
+  const compare = vi
+    .spyOn(api, 'gitImageComparison')
+    .mockImplementation(() => new Promise(() => {}))
   vi.spyOn(api, 'gitGraphDiff').mockResolvedValue({
     patch: 'new diff',
     binary: false,
@@ -1047,12 +1053,21 @@ it('shows commit metadata immediately and reads files before the detail body res
         ),
       ),
     )
+    await vi.waitFor(() => expect(compare).toHaveBeenCalled())
+    expect(compare.mock.calls[0].slice(2, 6)).toEqual([
+      'before.jpg',
+      commits[0].sha,
+      commits[0].parents[0],
+      null,
+    ])
+    expect(api.gitGraphDiff).not.toHaveBeenCalled()
     const row = [...host.querySelectorAll<HTMLElement>('[role="row"][aria-selected]')].find(
       (item) => item.textContent?.includes(commits[1].subject),
     )!
     expect(row).toBeTruthy()
     await act(async () => row.click())
 
+    expect(api.gitCancelRead).toHaveBeenCalledWith(compare.mock.calls[0][1])
     expect(host.textContent).toContain(commits[1].subject)
     await act(async () =>
       vi.waitFor(() =>

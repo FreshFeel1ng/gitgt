@@ -1,12 +1,16 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { api, type GitStashEntry } from '../lib/ipc'
+import { api, type GitFile, type GitStashEntry } from '../lib/ipc'
 import { applyLocale, t } from '../i18n'
 import { useGit } from '../store/git'
 import { GitStashBrowser } from './GitStashBrowser'
 
-const setup = async (entries: GitStashEntry[], initialSelection?: string) => {
+const setup = async (
+  entries: GitStashEntry[],
+  initialSelection?: string,
+  files: GitFile[] = [],
+) => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'ResizeObserver',
@@ -34,7 +38,7 @@ const setup = async (entries: GitStashEntry[], initialSelection?: string) => {
     labels: [],
     labelsTruncated: false,
   })
-  vi.spyOn(api, 'gitGraphFiles').mockResolvedValue({ files: [], hasMore: false })
+  vi.spyOn(api, 'gitGraphFiles').mockResolvedValue({ files, hasMore: false })
   const host = document.createElement('div')
   document.body.append(host)
   const renderer = createRoot(host)
@@ -60,6 +64,36 @@ const setup = async (entries: GitStashEntry[], initialSelection?: string) => {
     },
   }
 }
+
+it('uses one preview read per stash file and cancels a pending patch once on close', async () => {
+  await import('./GitImagePreview')
+  const compare = vi
+    .spyOn(api, 'gitImageComparison')
+    .mockImplementation(() => new Promise(() => {}))
+  const diff = vi.spyOn(api, 'gitGraphDiff').mockImplementation(() => new Promise(() => {}))
+  const sha = 'a'.repeat(40)
+  const { host, renderer, restore } = await setup(
+    [{ selector: 'stash@{0}', sha, time: 1, message: 'saved work' }],
+    undefined,
+    [
+      { path: 'photo.bmp', status: 'M' },
+      { path: 'notes.txt', status: 'A' },
+    ],
+  )
+  const cancel = vi.mocked(api.gitCancelRead)
+  try {
+    await vi.waitFor(() => expect(compare).toHaveBeenCalledOnce())
+    expect(compare.mock.calls[0].slice(2, 6)).toEqual(['photo.bmp', sha, null, null])
+    expect(diff).not.toHaveBeenCalled()
+    await act(async () => host.querySelector<HTMLButtonElement>('[title="notes.txt"]')!.click())
+    expect(cancel).toHaveBeenCalledWith(compare.mock.calls[0][1])
+    expect(diff).toHaveBeenCalledOnce()
+    await act(async () => renderer.render(null))
+    expect(cancel.mock.calls.filter(([id]) => id === diff.mock.calls[0][1])).toHaveLength(1)
+  } finally {
+    await restore()
+  }
+})
 
 it('selects the first stash by default and places clear in the header', async () => {
   const entries: GitStashEntry[] = [

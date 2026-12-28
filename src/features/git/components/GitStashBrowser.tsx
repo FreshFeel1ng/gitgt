@@ -3,7 +3,6 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, errorCode, type GitFile, type GitGraphDetail, type GitStashEntry } from '../lib/ipc'
 import { budget } from '../lib/memoryBudget'
 import { useGit } from '../store/git'
-import { useUi } from '../store/ui'
 import { useT } from '../i18n'
 import { reportGitError } from '../lib/gitErrors'
 import { absoluteTime } from '../lib/format'
@@ -15,8 +14,8 @@ import { Icon } from './Icon'
 import { settingsButton } from './SettingsControls'
 import { performStashAction, applyPreviousStash } from '../lib/gitStashActions'
 
-import { isImagePath } from '../lib/gitImages'
-import { dismissOnBackdrop } from './dialogBackdrop'
+import { useGitRevisionPreview } from '../lib/useGitRevisionPreview'
+import { useDialogDismiss } from './useDialogDismiss'
 const GitCleanupDialog = lazy(() => import('./GitCleanupDialog'))
 const GitImagePreview = lazy(() => import('./GitImagePreview'))
 type Source = { sha: string; parent: string | null }
@@ -42,8 +41,6 @@ export function GitStashBrowser({
     [detail, setDetail] = useState<{ root: string; commit: GitGraphDetail } | null>(null),
     [files, setFiles] = useState<StashFile[]>([]),
     [file, setFile] = useState(''),
-    [patch, setPatch] = useState(''),
-    [skipped, setSkipped] = useState(false),
     [moreFiles, setMoreFiles] = useState(false),
     [filesLoading, setFilesLoading] = useState(false),
     [menu, setMenu] = useState<{ x: number; y: number; entry: GitStashEntry } | null>(null)
@@ -133,8 +130,6 @@ export function GitStashBrowser({
     setDetail(null)
     setFiles([])
     setFile('')
-    setPatch('')
-    setSkipped(false)
     setMoreFiles(false)
     cursor.current = { stage: 0, offset: 0 }
     sources.current = []
@@ -159,47 +154,13 @@ export function GitStashBrowser({
     }
   }, [root, selected, reload])
   const chosen = files.find((item) => item.file.path === file)
-  useEffect(() => {
-    let alive = true
-    setPatch('')
-    setSkipped(false)
-    if (!chosen) return
-    const id = `stash-diff:${crypto.randomUUID()}`
-    reads.current.add(id)
-    void api
-      .gitGraphDiff(root, id, chosen.source.sha, chosen.source.parent, chosen.file.path)
-      .then((diff) => {
-        if (alive) {
-          setPatch(diff.patch)
-          setSkipped(diff.truncated)
-        }
-      })
-      .catch((error) => {
-        if (alive && errorCode(error) !== 'git.readCancelled') reportGitError(error, root)
-      })
-      .finally(() => reads.current.delete(id))
-    return () => {
-      alive = false
-      reads.current.delete(id)
-      void api.gitCancelRead(id).catch(() => {})
-    }
-  }, [root, chosen?.source.sha, chosen?.file.path])
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (
-        event.key === 'Escape' &&
-        !locked &&
-        !useUi.getState().confirmReq &&
-        !document.querySelector('[data-context-menu]')
-      ) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
-        onClose()
-      }
-    }
-    window.addEventListener('keydown', key, true)
-    return () => window.removeEventListener('keydown', key, true)
-  }, [locked, onClose])
+  const { image, diff } = useGitRevisionPreview(
+    root,
+    chosen?.source.sha,
+    chosen?.source.parent ?? null,
+    chosen?.file.path,
+  )
+  const dismiss = useDialogDismiss(onClose, locked || cleanup)
   const action = async (entry: GitStashEntry, kind: 'apply' | 'delete') => {
     if (locked) return
     setRunning(true)
@@ -234,11 +195,12 @@ export function GitStashBrowser({
     <div
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/35 p-5"
       data-shortcut-dialog
-      onMouseDown={(event) => dismissOnBackdrop(event, onClose, !locked)}
+      onMouseDown={dismiss}
     >
       <div
         role="dialog"
         data-git-dialog
+        inert={cleanup || undefined}
         aria-modal="true"
         aria-label={t('git.stash.apply')}
         className="flex h-[600px] max-h-[88vh] w-[1000px] max-w-full flex-col overflow-hidden rounded-popup border border-line bg-panel shadow-popup"
@@ -335,7 +297,7 @@ export function GitStashBrowser({
               </button>
             ) : null}
           </div>
-          {chosen && isImagePath(chosen.file.path) ? (
+          {chosen && image ? (
             <Suspense fallback={null}>
               <GitImagePreview
                 root={root}
@@ -345,7 +307,7 @@ export function GitStashBrowser({
               />
             </Suspense>
           ) : (
-            <GitPatchPreview patch={patch} skipped={skipped} />
+            <GitPatchPreview patch={diff?.patch ?? ''} skipped={diff?.truncated} />
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">
