@@ -408,3 +408,65 @@ it('keeps a single caption-free image wall and preserves language focus through 
     ),
   )
 })
+
+it('preserves open screenshots, focus and FAQ state while downloads arrive and the platform changes', async () => {
+  let finish!: (response: Response) => void
+  const snapshot = new Promise<Response>((resolve) => (finish = resolve))
+  const fetch = vi.fn(async (url: string) =>
+    url.endsWith('downloads.json') ? snapshot : new Response('{"stargazers_count":1}'),
+  )
+  vi.stubGlobal('fetch', fetch)
+  dispose = (await import('./main')).disposeWebsite
+  await vi.waitFor(() => expect(document.querySelector('.screenshot-wall')).not.toBeNull())
+  const faq = document.querySelector('details')!
+  faq.open = true
+  document.querySelector<HTMLButtonElement>('[data-wall-original]')!.click()
+  const next = document.querySelector<HTMLButtonElement>('[data-next-zoom]')!
+  next.focus()
+  const viewport = document.querySelector<HTMLElement>('.lightbox-viewport')!
+  viewport.scrollTop = 57
+  finish(
+    Response.json({
+      local: true,
+      version: '1.0.0',
+      assets: [{ name: 'GitGT.exe', size: 32, url: 'downloads/GitGT.exe' }],
+    }),
+  )
+  await vi.waitFor(() => expect(document.querySelector('.download-link')).not.toBeNull())
+  expect(document.activeElement).toBe(next)
+  expect(document.querySelector('.lightbox-viewport')).toBe(viewport)
+  expect(viewport.scrollTop).toBe(57)
+  document.querySelector<HTMLButtonElement>('[data-close-zoom]')!.click()
+  const select = document.querySelector<HTMLSelectElement>('select[data-platform]')!
+  const requests = fetch.mock.calls.length
+  for (const platform of ['windows', 'macos']) {
+    select.value = platform
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+    expect(document.querySelector('[data-primary-download]')?.hasAttribute('href')).toBe(
+      platform === 'windows',
+    )
+    expect(document.querySelector('details')).toBe(faq)
+    expect(faq.open).toBe(true)
+  }
+  expect(fetch).toHaveBeenCalledTimes(requests)
+})
+
+it('cancels release reads with the page and avoids starting a fallback', async () => {
+  let release: AbortSignal | undefined
+  const fetch = vi.fn(async (url: string, { signal }: RequestInit) => {
+    if (url.endsWith('downloads.json')) return Response.json({ version: null, assets: [] })
+    if (!url.endsWith('/api/github-release')) return Response.json({})
+    release = signal!
+    return new Promise<Response>((_, reject) =>
+      signal!.addEventListener('abort', () => reject(new Error('disposed'))),
+    )
+  })
+  vi.stubGlobal('fetch', fetch)
+  dispose = (await import('./main')).disposeWebsite
+  await vi.waitFor(() => expect(release).toBeDefined())
+  const requests = fetch.mock.calls.length
+  dispose()
+  expect(release!.aborted).toBe(true)
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(fetch).toHaveBeenCalledTimes(requests)
+})

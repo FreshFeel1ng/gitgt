@@ -70,7 +70,9 @@ product fields and the small HTML escaping helper, excluding native settings/upd
 
 The hero introduces elegant repository organization and the GitGT · Git Turbo slogan. Website and desktop update notes share a bounded Markdown presentation subset (headings, lists with wrapped continuation, emphasis, code and HTTP(S) links). Internal language markers are hidden; external HTML and images cannot execute or load.
 
-Product content includes ten feature groups and six FAQs, explicitly explaining system Git and
+Each locale describes per-file unresolved block counts and navigation within text conflict previews.
+
+Product content includes eleven feature groups and six FAQs, explicitly explaining system Git and
 optional Git LFS requirements, on-demand architecture, icons, updates, preference transfer and
 window management. The same eight locale catalogs describe the optional macOS menu bar, hunk and
 line staging, changed-line Blame, the aligned graph and invocation-scoped Git hook recovery.
@@ -106,7 +108,7 @@ the same handler. No runtime dependency, desktop API, idle timer or user credent
 Optional `GITHUB_API_TOKEN` can be configured in the Vercel server environment to avoid GitHub
 anonymous rate limits; never prefix it with `VITE_` or put it in the repository/client bundle.
 
-Existing verified downloads remain usable while the live metadata request is pending. A cached
+Existing verified downloads remain usable while the live metadata request is pending. Metadata changes refresh only download and release content. Changing the platform updates the primary action and highlighted platform in place. Both preserve screenshot zoom, scroll position, focus and expanded FAQ entries. Disposing the page aborts pending metadata requests and skips further fetches. A cached
 older release cannot replace a newer verified snapshot.
 
 Android, iOS and unknown systems start without an automatic desktop selection. The platform selector

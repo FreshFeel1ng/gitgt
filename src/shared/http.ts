@@ -1,13 +1,18 @@
 export async function withTimeout<T>(
   request: (signal: AbortSignal) => Promise<T>,
   milliseconds = 10_000,
+  owner?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), milliseconds)
+  const abort = () => controller.abort()
+  if (owner?.aborted) throw new DOMException('Aborted', 'AbortError')
+  owner?.addEventListener('abort', abort, { once: true })
+  const timeout = setTimeout(abort, milliseconds)
   try {
     return await request(controller.signal)
   } finally {
     clearTimeout(timeout)
+    owner?.removeEventListener('abort', abort)
   }
 }
 export async function readLimitedJson(response: Response, maximumBytes: number): Promise<unknown> {

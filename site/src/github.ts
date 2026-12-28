@@ -1,4 +1,4 @@
-import { readLimitedJson } from '../../src/shared/http'
+import { readLimitedJson, withTimeout } from '../../src/shared/http'
 import { normalizeRepository } from './repository'
 export { normalizeRepository } from './repository'
 
@@ -8,39 +8,34 @@ export async function loadRepositoryStars(
   signal: AbortSignal,
 ): Promise<number | undefined> {
   if (!normalizeRepository(repository) || signal.aborted) return
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  signal.addEventListener('abort', abort, { once: true })
-  const timeout = setTimeout(abort, 10_000)
-  try {
-    let data: { stargazers_count?: unknown }
-    try {
-      const response = await fetch('/api/github-stars', {
-        signal: controller.signal,
-        credentials: 'omit',
-        cache: 'no-store',
-      })
-      data = (await readLimitedJson(response, 64 * 1024)) as typeof data
-    } catch {
-      if (controller.signal.aborted) return
-      const response = await fetch(`https://api.github.com/repos/${repository}`, {
-        signal: controller.signal,
-        credentials: 'omit',
-        cache: 'no-store',
-        headers: { Accept: 'application/json' },
-      })
-      data = (await readLimitedJson(response, 64 * 1024)) as typeof data
-    }
-    const count = data?.stargazers_count
-    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || signal.aborted)
-      return
-    return count
-  } catch {
-    return undefined
-  } finally {
-    clearTimeout(timeout)
-    signal.removeEventListener('abort', abort)
-  }
+  return withTimeout(
+    async (request) => {
+      let data: { stargazers_count?: unknown }
+      try {
+        const response = await fetch('/api/github-stars', {
+          signal: request,
+          credentials: 'omit',
+          cache: 'no-store',
+        })
+        data = (await readLimitedJson(response, 64 * 1024)) as typeof data
+      } catch {
+        if (request.aborted) return
+        const response = await fetch(`https://api.github.com/repos/${repository}`, {
+          signal: request,
+          credentials: 'omit',
+          cache: 'no-store',
+          headers: { Accept: 'application/json' },
+        })
+        data = (await readLimitedJson(response, 64 * 1024)) as typeof data
+      }
+      const count = data?.stargazers_count
+      if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0 || request.aborted)
+        return
+      return count
+    },
+    undefined,
+    signal,
+  ).catch(() => undefined)
 }
 
 /** Foreground events refresh after a minimum interval; no polling is scheduled. */

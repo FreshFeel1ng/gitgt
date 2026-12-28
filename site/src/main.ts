@@ -77,8 +77,10 @@ const platformLabels: Record<Platform, string> = {
   windows: 'Windows',
 }
 const t = (key: Key, values?: Record<string, string>) => pageTranslator(locale)(key, values)
+const downloadFocus = ['data-primary-download', 'data-installer', 'data-checksum']
 const focusAttributes = [
   'data-platform',
+  ...downloadFocus,
   'data-site-locale',
   'data-site-theme',
   'data-wall-zoom',
@@ -100,16 +102,29 @@ function requestTooltips(event: Event): void {
 for (const type of ['pointerover', 'focusin'])
   document.addEventListener(type, requestTooltips, { once: true, signal: lifecycle.signal })
 
-function downloadAction(): string {
+function releaseStatus() {
+  if (downloadState === 'loading') return t('下载加载中')
+  if (downloadState === 'error') return t('下载失败')
+  if (!manifest.version) return t(repository ? '未发布' : '未配置仓库')
+  return t(manifest.local ? '本地验收包' : '最新版本', { version: manifest.version })
+}
+function primaryDownload() {
   const asset = platform ? preferredAsset(manifest, platform) : undefined
-  const hint: Key =
-    !asset && manifest.version
-      ? '未提供平台包'
-      : manifest.local
-        ? '本地验收包'
-        : manifest.version
-          ? '最新版本'
-          : '未发布'
+  const hint = !platform
+    ? t('选择下载平台')
+    : !asset && manifest.version
+      ? t('未提供平台包')
+      : releaseStatus()
+  const label =
+    h(platform ? t('下载平台', { platform: platformLabels[platform] }) : t('下载')) +
+    icon('arrow', 18)
+  const button = asset
+    ? `<a class="button primary" data-primary-download href="${h(asset.url)}" ${manifest.local ? 'download' : ''}>${label}</a>`
+    : `<button type="button" class="button primary" data-primary-download disabled data-tip="${h(hint)}">${label}</button>`
+  return { button, hint }
+}
+function downloadAction(): string {
+  const { button, hint } = primaryDownload()
   return `<div class="hero-download">
     <label for="hero-platform">${h(t('下载'))}</label>
     <select id="hero-platform" data-platform aria-label="${h(t('选择平台'))}">${!platform ? `<option value="" selected disabled>${h(t('选择下载平台'))}</option>` : ''}${Object.entries(
@@ -120,8 +135,8 @@ function downloadAction(): string {
           `<option value="${value}" ${platform === value ? 'selected' : ''}>${label}</option>`,
       )
       .join('')}</select>
-    ${asset ? `<a class="button primary" data-primary-download href="${h(asset.url)}" ${manifest.local ? 'download' : ''}>${h(t('下载平台', { platform: platformLabels[platform!] }))}${icon('arrow', 18)}</a>` : `<button type="button" class="button primary" data-primary-download disabled data-tip="${h(t(hint, { version: manifest.version ?? '' }))}">${h(platform ? t('下载平台', { platform: platformLabels[platform] }) : t('下载'))}${icon('arrow', 18)}</button>`}
-    <p>${h(t(hint, { version: manifest.version ?? '' }))}</p>
+    ${button}
+    <p>${h(hint)}</p>
   </div>`
 }
 function screen(screenshot: Screenshot): string {
@@ -181,24 +196,36 @@ function screenshotWall(): string {
 }
 function downloads(): string {
   const platforms: Platform[] = ['macos', 'windows']
-  return `<section id="download" class="downloads" aria-labelledby="download-title"><div class="section-heading"><h2 id="download-title">${h(t('选择平台'))}</h2><p>${h(t('下载介绍'))}</p></div><div class="release-state" role="status">${h(t(downloadState === 'loading' ? '下载加载中' : downloadState === 'error' ? '下载失败' : manifest.version ? (manifest.local ? '本地验收包' : '最新版本') : repository ? '未发布' : '未配置仓库', { version: manifest.version ?? '' }))}${downloadState === 'error' ? `<button class="text-link" data-retry>${h(t('重试'))}</button>` : ''}</div><div class="platforms">${platforms
-    .map(
-      (value) =>
-        `<div class="platform" ${platform === value ? 'data-current-platform' : ''}><h3>${platformLabels[value]}</h3>${
-          manifest.assets
-            .filter((asset) => asset === preferredAsset(manifest, value))
-            .map(
-              (asset) =>
-                `<div class="download-file"><a class="download-link" href="${h(asset.url)}" ${manifest.local ? 'download' : ''}><span><strong>${h(asset.format)}</strong><small>${h(asset.architecture || t('未标注架构'))} · ${(asset.size / 1024 / 1024).toFixed(1)} MiB</small></span>${icon('arrow', 18)}</a>${asset.sha256 ? `<button class="checksum" data-checksum="${asset.sha256}" title="${asset.sha256}">${h(t('复制校验值'))}<code>${asset.sha256.slice(0, 10)}…</code></button>` : ''}</div>`,
-            )
-            .join('') || `<p class="unavailable">${h(t('未提供平台包'))}</p>`
-        }</div>`,
-    )
+  return `<section id="download" class="downloads" aria-labelledby="download-title"><div class="section-heading"><h2 id="download-title">${h(t('选择平台'))}</h2><p>${h(t('下载介绍'))}</p></div><div class="release-state" role="status">${h(releaseStatus())}${downloadState === 'error' ? `<button class="text-link" data-retry>${h(t('重试'))}</button>` : ''}</div><div class="platforms">${platforms
+    .map((value) => {
+      const asset = preferredAsset(manifest, value)
+      return `<div class="platform" data-os="${value}" ${platform === value ? 'data-current-platform' : ''}><h3>${platformLabels[value]}</h3>${
+        asset
+          ? `<div class="download-file"><a class="download-link" data-installer="${value}" href="${h(asset.url)}" ${manifest.local ? 'download' : ''}><span><strong>${h(asset.format)}</strong><small>${h(asset.architecture || t('未标注架构'))} · ${(asset.size / 1024 / 1024).toFixed(1)} MiB</small></span>${icon('arrow', 18)}</a>${asset.sha256 ? `<button class="checksum" data-checksum="${asset.sha256}" title="${asset.sha256}">${h(t('复制校验值'))}<code>${asset.sha256.slice(0, 10)}…</code></button>` : ''}</div>`
+          : `<p class="unavailable">${h(t('未提供平台包'))}</p>`
+      }</div>`
+    })
     .join('')}</div><p class="requirements">${h(t('系统要求'))}</p></section>`
 }
 function changelog(): string {
   const date = new Date(manifest.date)
   return `<section id="changelog" class="changelog" aria-labelledby="changelog-title"><div class="section-heading"><h2 id="changelog-title">${h(t('更新日志'))}</h2>${repository ? `<a class="text-link" href="https://github.com/${h(repository)}/releases" target="_blank" rel="noopener noreferrer">${h(t('所有版本'))}${icon('external', 16)}</a>` : ''}</div>${manifest.version && manifest.notes ? `<article class="release-entry"><header><strong>v${h(manifest.version)}</strong>${Number.isFinite(date.getTime()) ? `<time datetime="${h(manifest.date)}">${new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(date)}</time>` : ''}${manifest.local ? `<span>${h(t('本地验收包'))}</span>` : ''}</header><div class="release-content">${renderReleaseNotes(selectReleaseNotes(manifest, locale))}</div></article>` : `<p>${h(t(downloadState === 'loading' ? '下载加载中' : '暂无更新日志'))}</p>`}</section>`
+}
+// Keep focus, gallery scroll, open menus and FAQ state intact during network updates.
+function refreshDownloads(platformOnly = false) {
+  if (lifecycle.signal.aborted) return
+  const { button, hint } = primaryDownload()
+  const focus = captureControlFocus(root, downloadFocus)
+  root.querySelector('[data-primary-download]')!.outerHTML = button
+  root.querySelector('.hero-download p')!.textContent = hint
+  if (platformOnly) {
+    for (const card of root.querySelectorAll<HTMLElement>('.platform[data-os]'))
+      card.toggleAttribute('data-current-platform', card.dataset.os === platform)
+  } else {
+    root.querySelector('#download')!.outerHTML = downloads()
+    root.querySelector('#changelog')!.outerHTML = changelog()
+  }
+  restoreControlFocus(root, focus)
 }
 function questions(): string {
   return `<section id="qa" class="qa" aria-labelledby="qa-title"><div class="section-heading"><h2 id="qa-title">${h(t('常见问题'))}</h2></div>${site.faq.map((item) => `<details class="qa-item"><summary>${h(t(item.question as Key))}${icon('chevron', 16)}</summary><p>${h(t(item.answer as Key))}</p></details>`).join('')}</section>`
@@ -321,7 +348,8 @@ root.addEventListener(
       void changeLanguage(normalizeLocale(select.value), true)
     } else if (select.hasAttribute('data-platform')) {
       platform = select.value as Platform
-      render()
+      select.querySelector('option[value=""]')?.remove()
+      refreshDownloads(true)
     }
   },
   { signal: lifecycle.signal },
@@ -363,6 +391,7 @@ root.addEventListener(
   { signal: lifecycle.signal },
 )
 async function jsonRequest(url: string, signal: AbortSignal): Promise<unknown> {
+  if (signal.aborted) throw new DOMException('Aborted', 'AbortError')
   const response = await fetch(url, {
     signal,
     credentials: 'omit',
@@ -373,31 +402,40 @@ async function jsonRequest(url: string, signal: AbortSignal): Promise<unknown> {
 }
 async function loadDownloads(): Promise<void> {
   const request = ++requestId
-  downloadState = 'loading'
-  render()
+  if (downloadState !== 'loading') {
+    downloadState = 'loading'
+    refreshDownloads()
+  }
   try {
-    const result = await withTimeout(async (signal) => {
-      const snapshot = readManifest(await jsonRequest(image('downloads.json'), signal), repository)
-      // Keep verified downloads usable while the live release request is pending.
-      if (request === requestId && snapshot.version && snapshot.assets.length) {
-        manifest = snapshot
-        downloadState = 'ready'
-        render()
-      }
-      return publishedDownloads(
-        snapshot,
-        repository,
-        () => jsonRequest(`https://api.github.com/repos/${repository}/releases/latest`, signal),
-        () => jsonRequest(image('/api/github-release'), signal),
-      )
-    })
-    if (request !== requestId) return
+    const result = await withTimeout(
+      async (signal) => {
+        const snapshot = readManifest(
+          await jsonRequest(image('downloads.json'), signal),
+          repository,
+        )
+        // Keep verified downloads usable while the live release request is pending.
+        if (request === requestId && snapshot.version && snapshot.assets.length) {
+          manifest = snapshot
+          downloadState = 'ready'
+          refreshDownloads()
+        }
+        return publishedDownloads(
+          snapshot,
+          repository,
+          () => jsonRequest(`https://api.github.com/repos/${repository}/releases/latest`, signal),
+          () => jsonRequest(image('/api/github-release'), signal),
+        )
+      },
+      undefined,
+      lifecycle.signal,
+    )
+    if (request !== requestId || result === manifest) return
     manifest = result
     downloadState = result.assets.length ? 'ready' : 'empty'
   } catch {
     if (request === requestId) downloadState = 'error'
   }
-  if (request === requestId) render()
+  if (request === requestId) refreshDownloads()
 }
 document.addEventListener(
   'keydown',

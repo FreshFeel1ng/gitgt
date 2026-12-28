@@ -161,7 +161,7 @@ interface captures carry the visual character. The desktop system remains in [DE
 Do not introduce a new
 palette, downloaded font, illustration, framework or decorative animation.
 
-The page has one offer, one screenshot section, ten compact capability descriptions, downloads,
+The page has one offer, one screenshot section, eleven compact capability descriptions, downloads,
 release notes and FAQ. Development and deployment instructions live in README/source documentation.
 
 ## Tokens and ownership
