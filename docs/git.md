@@ -1114,7 +1114,9 @@ adjusts luminance for line visibility while branch labels retain readable foregr
 neutral and ahead/behind keep their semantic colors. The complete contract and preserved
 filter/reference behavior are in [the standalone graph specification](git-graph.md).
 
-Commit-row context-menu copying uses only reference badges currently visible on that row, in their
+With a selected commit row focused, Command+C on macOS and Ctrl+C on Windows copy the same subject, full SHA, author with email and timestamp as Copy commit information. Multiple rows follow display order. Text selections and editable controls retain native copying.
+
+Copying shown labels from the commit-row context menu uses only reference badges currently visible on that row, in their
 rendered priority order, separated by spaces. The commit-details pane separately reads all refs that
 resolve to its SHA: HEAD, local/remote branches, local tags and cached remote tags. Every detail
 reference uses the same light neutral tag style, with spacing between tags and wrapping inside the

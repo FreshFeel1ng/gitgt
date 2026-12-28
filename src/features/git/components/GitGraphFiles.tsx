@@ -1,9 +1,9 @@
-import { createLayoutObserver } from '../../../shared/layout-observer'
+import { useGitFileViewport } from '../lib/useGitFileViewport'
 import { ContextMenu } from './ContextMenu'
 import { gitFileMenu } from '../lib/gitFileMenu'
 import { useGitFilePresence } from '../lib/useGitFilePresence'
 import { useWorkspace } from '../store/workspace'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GitFile } from '../lib/ipc'
 import { gitFileRows, gitFileRowPadding, gitFileTreeMinWidth } from '../lib/gitGraphFiles'
 import { currentLocale } from '../i18n'
@@ -33,10 +33,8 @@ export function GitGraphFiles({
   const root = useWorkspace((state) => state.activeRootId) ?? ''
   const [menu, setMenu] = useState<{ x: number; y: number; path: string } | null>(null)
   const exists = useGitFilePresence(root, menu?.path ?? null)
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set()),
-    [viewport, setViewport] = useState({ top: 0, height: 240 })
-  const container = useRef<HTMLDivElement>(null),
-    locale = currentLocale()
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const locale = currentLocale()
   const rows = useMemo(
     () => gitFileRows(files, tree, collapsed, locale),
     [files, tree, collapsed, locale],
@@ -45,23 +43,19 @@ export function GitGraphFiles({
     () => (tree ? gitFileTreeMinWidth(rows, 52) : undefined),
     [rows, tree],
   )
-  useEffect(() => {
+  const rowHeight = 24
+  const { container, start, end, onScroll } = useGitFileViewport(
+    rows.length,
+    rowHeight,
+    6,
+    0,
+    JSON.stringify([root, revision, parent, tree]),
+  )
+  useLayoutEffect(() => {
     setCollapsed(new Set())
     setMulti([])
     anchor.current = ''
-    if (container.current) container.current.scrollTop = 0
-  }, [revision, parent, tree])
-  useEffect(() => {
-    const node = container.current
-    if (!node) return
-    const observer = createLayoutObserver(() =>
-      setViewport((current) =>
-        current.height === node.clientHeight ? current : { ...current, height: node.clientHeight },
-      ),
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
+  }, [root, revision, parent, tree])
   const toggle = (path: string, closed?: boolean) =>
     setCollapsed((current) => {
       const next = new Set(current)
@@ -79,29 +73,20 @@ export function GitGraphFiles({
     parent,
     paths: menuPaths,
   }
-  const start = Math.min(
-      Math.max(0, rows.length - Math.ceil(viewport.height / 24)),
-      Math.max(0, Math.floor(viewport.top / 24) - 6),
-    ),
-    end = Math.min(rows.length, Math.ceil((viewport.top + viewport.height) / 24) + 6)
   return (
     <>
       <div
         ref={container}
+        style={{ overflowAnchor: 'none' }}
         className="min-h-0 flex-1 overflow-auto"
         role={tree ? 'tree' : 'list'}
-        onScroll={(event) => {
-          const top = event.currentTarget.scrollTop
-          setViewport((current) =>
-            Math.floor(current.top / 24) === Math.floor(top / 24) ? current : { ...current, top },
-          )
-        }}
+        onScroll={(event) => onScroll(event.currentTarget.scrollTop)}
       >
         <div
           className="relative text-xs"
-          style={{ height: rows.length * 24, minWidth: treeMinWidth }}
+          style={{ height: rows.length * rowHeight, minWidth: treeMinWidth }}
         >
-          <div className="absolute inset-x-0" style={{ top: start * 24 }}>
+          <div className="absolute inset-x-0" style={{ top: start * rowHeight }}>
             {rows.slice(start, end).map((row) => (
               <button
                 key={row.path}
@@ -109,8 +94,8 @@ export function GitGraphFiles({
                 aria-level={tree ? row.depth + 1 : undefined}
                 aria-expanded={!row.file ? !collapsed.has(row.path) : undefined}
                 aria-selected={Boolean(row.file && selectedSet.has(row.path))}
-                className={`git-file-row flex h-6 w-full items-center gap-1 pr-3 text-left text-xs ${row.file && selectedSet.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
-                style={{ paddingLeft: gitFileRowPadding(row.depth) }}
+                className={`git-file-row flex w-full items-center gap-1 pr-3 text-left text-xs ${row.file && selectedSet.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
+                style={{ height: rowHeight, paddingLeft: gitFileRowPadding(row.depth) }}
                 title={row.file?.originalPath ? `${row.file.originalPath} → ${row.path}` : row.path}
                 onClick={(event) => {
                   if (!row.file) {

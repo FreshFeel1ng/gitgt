@@ -1,5 +1,5 @@
-import { createLayoutObserver } from '../../../shared/layout-observer'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useGitFileViewport } from '../lib/useGitFileViewport'
+import { useMemo, useState } from 'react'
 import type { GitFile } from '../lib/ipc'
 import { gitFileRows, gitFileRowPadding, gitFileTreeMinWidth } from '../lib/gitGraphFiles'
 import { useLocale, useT } from '../i18n'
@@ -45,9 +45,7 @@ export function GitStatusFiles({
   const locale = useLocale()
   const t = useT(),
     [collapsed, setCollapsed] = useState<Set<string>>(new Set()),
-    [viewport, setViewport] = useState({ top: 0, height: 240 }),
-    [dropActive, setDropActive] = useState(false),
-    container = useRef<HTMLDivElement>(null)
+    [dropActive, setDropActive] = useState(false)
   const rows = useMemo(
     () => gitFileRows(files, tree, collapsed, locale),
     [files, tree, collapsed, locale],
@@ -56,25 +54,14 @@ export function GitStatusFiles({
     () => (tree ? gitFileTreeMinWidth(rows, 88) : undefined),
     [rows, tree],
   )
-  useEffect(() => {
-    const node = container.current
-    if (!node) return
-    const observer = createLayoutObserver(() =>
-      setViewport((current) =>
-        current.height === node.clientHeight ? current : { ...current, height: node.clientHeight },
-      ),
-    )
-    observer.observe(node)
-    return () => observer.disconnect()
-  }, [])
-  const restored = useRef(false)
-  useEffect(() => {
-    const node = container.current
-    if (!node || !rows.length || restored.current) return
-    restored.current = true
-    node.scrollTop = initialScrollTop
-    setViewport((current) => ({ ...current, top: node.scrollTop }))
-  }, [rows.length, initialScrollTop])
+  const rowHeight = 28
+  const { container, start, end, onScroll } = useGitFileViewport(
+    rows.length,
+    rowHeight,
+    8,
+    initialScrollTop,
+    'status',
+  )
   const toggle = (path: string) =>
     setCollapsed((current) => {
       const next = new Set(current)
@@ -82,14 +69,10 @@ export function GitStatusFiles({
       else next.add(path)
       return next
     })
-  const start = Math.min(
-      Math.max(0, rows.length - Math.ceil(viewport.height / 28)),
-      Math.max(0, Math.floor(viewport.top / 28) - 8),
-    ),
-    end = Math.min(rows.length, Math.ceil((viewport.top + viewport.height) / 28) + 8)
   return (
     <div
       ref={container}
+      style={{ overflowAnchor: 'none' }}
       role={tree ? 'tree' : 'listbox'}
       aria-multiselectable
       tabIndex={0}
@@ -138,16 +121,14 @@ export function GitStatusFiles({
       onScroll={(event) => {
         const top = event.currentTarget.scrollTop
         onScrollPosition?.(top)
-        setViewport((current) =>
-          Math.floor(current.top / 28) === Math.floor(top / 28) ? current : { ...current, top },
-        )
+        onScroll(top)
       }}
     >
       <div
         className="relative text-xs"
-        style={{ height: rows.length * 28, minWidth: treeMinWidth }}
+        style={{ height: rows.length * rowHeight, minWidth: treeMinWidth }}
       >
-        <div className="absolute inset-x-0" style={{ top: start * 28 }}>
+        <div className="absolute inset-x-0" style={{ top: start * rowHeight }}>
           {rows.slice(start, end).map((row) => {
             const file = row.file,
               conflict = conflicts.has(row.path)
@@ -160,8 +141,8 @@ export function GitStatusFiles({
                 aria-expanded={!file ? !collapsed.has(row.path) : undefined}
                 tabIndex={0}
                 draggable={Boolean(file && !disabled && !conflict)}
-                className={`git-file-row flex h-7 items-center gap-1 pr-2 text-xs ${file && !disabled && !conflict ? 'cursor-grab active:cursor-grabbing' : ''} ${selected.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
-                style={{ paddingLeft: gitFileRowPadding(row.depth) }}
+                className={`git-file-row flex items-center gap-1 pr-2 text-xs ${file && !disabled && !conflict ? 'cursor-grab active:cursor-grabbing' : ''} ${selected.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
+                style={{ height: rowHeight, paddingLeft: gitFileRowPadding(row.depth) }}
                 title={row.file?.originalPath ? `${row.file.originalPath} → ${row.path}` : row.path}
                 onDragStart={(event) => {
                   if (!file || disabled || conflict) {

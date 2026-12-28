@@ -701,6 +701,100 @@ it('keeps graph order aligned and announces bounded graph omissions', async () =
   }
 })
 
+it('keeps the same commit under the pointer when appending evicts the first history page', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  )
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900)
+  const root = '/graph-viewport-eviction'
+  useSettings.setState({ graphDensity: 'default' })
+  const commit = (index: number) => ({
+    sha: String(index + 1).padStart(40, '0'),
+    parents: [],
+    subject: `commit-${index}`,
+    author: 'Author',
+    email: 'author@example.invalid',
+    time: 1000 - index,
+  })
+  useWorkspace.setState({
+    roots: [{ id: root, name: 'History', isGitRepo: true }],
+    activeRootId: root,
+  })
+  useGit.setState({ busy: null, statuses: {}, identities: {} })
+  vi.spyOn(api, 'gitGraphPage').mockImplementation(async (_root, _id, query) => ({
+    commits: Array.from({ length: 50 }, (_, i) => commit(query.offset + i)),
+    refs: [],
+    head: commit(0).sha,
+    branch: 'main',
+    snapshot: 'stable',
+    offset: query.offset,
+    hasMore: query.offset < 150,
+    branches: [],
+    sources: [],
+    total: 200,
+  }))
+  vi.spyOn(api, 'gitGraphDetail').mockResolvedValue({
+    ...commit(0),
+    body: '',
+    authorTime: 1000,
+    labels: [],
+    labelsTruncated: false,
+  })
+  vi.spyOn(api, 'gitGraphFiles').mockResolvedValue({ files: [], hasMore: false })
+  vi.spyOn(api, 'gitCancelRead').mockResolvedValue(undefined)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const renderer = createRoot(host)
+  try {
+    await act(async () => renderer.render(<GitGraphView root={root} hideToolbar />))
+    await act(async () => new Promise((resolve) => window.setTimeout(resolve, 0)))
+    expect(host.textContent).toContain('commit-0')
+    const table = host
+      .querySelector<HTMLElement>('[data-git-graph-header]')!
+      .closest<HTMLElement>('.overflow-auto')!
+    const more = async () => {
+      const button = [...host.querySelectorAll('button')].find(
+        (item) => item.textContent === t('git.graph.more'),
+      )!
+      await act(async () => button.click())
+    }
+    await more()
+    await more()
+    for (const [density, height] of [
+      ['compact', 22],
+      ['default', 28],
+      ['comfortable', 36],
+    ] as const) {
+      await act(async () => useSettings.setState({ graphDensity: density }))
+      await act(async () => {
+        table.scrollTop = 100 * height + 5
+        table.dispatchEvent(new Event('scroll'))
+      })
+      const row = table
+        .querySelector<HTMLElement>(`[title="${commit(100).sha}"]`)!
+        .closest<HTMLElement>('[role="row"]')!
+      expect(row.style.height).toBe(height + 'px')
+    }
+    await more()
+    expect(table.scrollTop).toBe(50 * 36 + 5)
+    expect(table.querySelector(`[title="${commit(100).sha}"]`)).not.toBeNull()
+    expect(table.querySelector(`[title="${commit(0).sha}"]`)).toBeNull()
+  } finally {
+    await act(async () => renderer.unmount())
+    host.remove()
+    gitGraphNavigation.delete(root)
+    useSettings.setState({ graphDensity: 'default' })
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
 it('loads the final history page directly and scrolls the graph viewport to its bottom', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
@@ -2647,6 +2741,49 @@ it('copies only rendered graph labels and shows every reference for the selected
       'origin',
     )
     expect(row.querySelector('[data-git-graph-cell]')).not.toBeNull()
+    const info = [
+      commit.subject,
+      commit.sha,
+      'Author <author@example.invalid>',
+      absoluteTime(commitTime),
+    ].join('\n')
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      row.click()
+    })
+    expect(document.activeElement).toBe(row)
+    for (const platform of ['MacIntel', 'Win32', 'Linux x86_64']) {
+      vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform)
+      const mac = platform === 'MacIntel'
+      const copy = (target: Element, options: KeyboardEventInit = {}) =>
+        target.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: 'c',
+            bubbles: true,
+            cancelable: true,
+            metaKey: mac,
+            ctrlKey: !mac,
+            ...options,
+          }),
+        )
+      vi.mocked(copyText).mockClear()
+      expect(copy(row)).toBe(false)
+      expect(copyText).toHaveBeenCalledWith(info, t('git.graph.copy'))
+      expect(copy(row, { shiftKey: true })).toBe(true)
+      expect(copy(row, { metaKey: !mac, ctrlKey: mac })).toBe(true)
+      expect(copy(host.querySelector('input')!)).toBe(true)
+      const selection = document.getSelection()!
+      selection.selectAllChildren(row)
+      expect(copy(row)).toBe(true)
+      selection.removeAllRanges()
+      expect(copyText).toHaveBeenCalledOnce()
+    }
+    const nativeCopy = new Event('copy', { bubbles: true, cancelable: true })
+    const write = vi.fn()
+    Object.defineProperty(nativeCopy, 'clipboardData', { value: { setData: write } })
+    row.dispatchEvent(nativeCopy)
+    expect(write).toHaveBeenCalledWith('text/plain', info)
+    expect(nativeCopy.defaultPrevented).toBe(true)
     const graphNode = [...host.querySelectorAll<SVGCircleElement>('circle[data-git-sha]')].find(
       (node) => node.dataset.gitSha === commit.sha,
     )!

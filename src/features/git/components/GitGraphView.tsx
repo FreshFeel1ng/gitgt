@@ -371,7 +371,7 @@ export function GitGraphView({
   const pendingLocationIntent = useRef<GitGraphLocationIntent | null>(null)
   const scrollOffset = useRef<number | null>(null)
   const programmaticScroll = useRef(false)
-  const pendingPrependRows = useRef<{ rows: number; generation: number } | null>(null)
+  const pendingPageShift = useRef<{ rows: number; generation: number } | null>(null)
   const scrollToStartGeneration = useRef<number | null>(null)
   const scrollToEndGeneration = useRef<number | null>(null)
   const pageReadPending = useRef(false)
@@ -1192,7 +1192,9 @@ export function GitGraphView({
         pendingReadRecovery.current = false
         if (direction === 'replace') setInfo({ ...pageWithoutSeed, commits: [], refs: [] })
         if (direction === 'prepend')
-          pendingPrependRows.current = { rows: page.commits.length, generation: version }
+          pendingPageShift.current = { rows: page.commits.length, generation: version }
+        else if (direction === 'append' && pages.length >= budget.gitGraphPages())
+          pendingPageShift.current = { rows: -pages[0].commits.length, generation: version }
         if (
           direction === 'replace' &&
           (filterTransition ||
@@ -1215,12 +1217,7 @@ export function GitGraphView({
             page.commits[0]?.sha ||
             '',
         )
-        if (direction === 'append' && pages.length >= budget.gitGraphPages() && table.current)
-          table.current.scrollTop = Math.max(
-            0,
-            table.current.scrollTop - pages[0].commits.length * ROW_HEIGHT,
-          )
-        else if (direction === 'replace' && !destinationTarget && !restored) {
+        if (direction === 'replace' && !destinationTarget && !restored) {
           if (anchor && !anchor.sha) {
             scrollOffset.current = null
             setScrollTarget('*')
@@ -1316,6 +1313,12 @@ export function GitGraphView({
       setReload((value) => value + 1)
     }
   }, [busy, suspended])
+  const syncViewport = (node: HTMLElement) => {
+    const { scrollTop: top, clientHeight: height } = node
+    setViewport((current) =>
+      current.top === top && current.height === height ? current : { top, height },
+    )
+  }
   const moveViewport = (top: number, smooth: boolean) => {
     const node = table.current
     if (!node) return
@@ -1327,23 +1330,23 @@ export function GitGraphView({
     programmaticScroll.current = true
     if (animate) node.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
     else node.scrollTop = Math.max(0, top)
-    setViewport({ top: node.scrollTop, height: node.clientHeight })
+    syncViewport(node)
   }
   useLayoutEffect(() => {
-    const pending = pendingPrependRows.current
+    const pending = pendingPageShift.current
     if (pending) {
-      pendingPrependRows.current = null
+      pendingPageShift.current = null
       if (pending.generation === generation.current && table.current) {
         const node = table.current
         programmaticScroll.current = true
-        node.scrollTop += pending.rows * ROW_HEIGHT
+        node.scrollTop = Math.max(0, node.scrollTop + pending.rows * ROW_HEIGHT)
         const top = node.scrollTop
         const position = graphViewportPosition(rows, top, ROW_HEIGHT, leadingRows)
         stateRef.current.offset =
           (pages[0]?.offset ?? 0) + Math.floor(position.index / pageSize) * pageSize
         stateRef.current.anchor = position.row?.commit.sha
         stateRef.current.scrollOffset = position.offset
-        setViewport({ top, height: node.clientHeight })
+        syncViewport(node)
       }
     }
   }, [pages, ROW_HEIGHT, leadingRows, pageSize, rows])
@@ -1362,7 +1365,11 @@ export function GitGraphView({
       moveViewport(0, true)
       return
     }
-    if (!scrollTarget || !table.current) return
+    if (!table.current) return
+    if (!scrollTarget) {
+      syncViewport(table.current)
+      return
+    }
     // The working marker is displayed independently of commits, even without a HEAD route.
     if (scrollTarget === '*' && renderWorking) {
       moveViewport(markerIndex * ROW_HEIGHT, true)
@@ -1529,7 +1536,7 @@ export function GitGraphView({
       window.clearTimeout(pendingQueryTimer.current)
       pendingQueryTimer.current = undefined
       generation.current++
-      pendingPrependRows.current = null
+      pendingPageShift.current = null
       scrollToStartGeneration.current = null
       if (queryId.current) void api.gitCancelRead(queryId.current).catch(() => {})
     }
@@ -1564,7 +1571,7 @@ export function GitGraphView({
         copyId.current = ''
       }
       generation.current++
-      pendingPrependRows.current = null
+      pendingPageShift.current = null
       scrollToStartGeneration.current = null
       if (queryId.current) void api.gitCancelRead(queryId.current).catch(() => {})
     },
@@ -1751,8 +1758,7 @@ export function GitGraphView({
       let changed = false
       for (const entry of entries) {
         if (entry.target === node) {
-          const height = node.clientHeight
-          setViewport((current) => (current.height === height ? current : { ...current, height }))
+          syncViewport(node)
           continue
         }
         const index = cells.indexOf(entry.target)
@@ -1998,6 +2004,43 @@ export function GitGraphView({
     setSelected('')
     setSearch('')
   }
+  const formatCommitInfo = (items: GitGraphCommit[]) =>
+    items
+      .map((commit) =>
+        [commit.subject, commit.sha, `${commit.author} <${commit.email}>`, date(commit.time)].join(
+          '\n',
+        ),
+      )
+      .join('\n\n')
+  const copyCommitInfo = (items: GitGraphCommit[]) =>
+    void copyText(formatCommitInfo(items), t('git.graph.copy'))
+  const copySelectedRows = (event: React.ClipboardEvent | React.KeyboardEvent) => {
+    if (event.defaultPrevented || document.getSelection()?.isCollapsed === false) return
+    const target = event.target as HTMLElement
+    if (
+      target.isContentEditable ||
+      target.closest('input,textarea,select,button,[contenteditable]')
+    )
+      return
+    if ('key' in event) {
+      const mac = navigator.platform.includes('Mac')
+      if (
+        event.key.toLowerCase() !== 'c' ||
+        event.altKey ||
+        event.shiftKey ||
+        event.metaKey !== mac ||
+        event.ctrlKey === mac ||
+        event.nativeEvent.isComposing
+      )
+        return
+    }
+    const items = rows.filter((row) => selectedIds.has(row.commit.sha)).map((row) => row.commit)
+    if (!items.length) return
+    event.preventDefault()
+    if ('clipboardData' in event && event.clipboardData) {
+      event.clipboardData.setData('text/plain', formatCommitInfo(items))
+    } else copyCommitInfo(items)
+  }
   const copyMessage = async (commit: GitGraphCommit) => {
     if (copyId.current) void api.gitCancelRead(copyId.current).catch(() => {})
     const id = `copy-message:${crypto.randomUUID()}`
@@ -2139,16 +2182,7 @@ export function GitGraphView({
           { type: 'separator' },
           {
             label: t('git.graph.copy'),
-            onClick: () =>
-              void copyText(
-                [
-                  menu.commit.subject,
-                  menu.commit.sha,
-                  `${menu.commit.author} <${menu.commit.email}>`,
-                  date(menu.commit.time),
-                ].join('\n'),
-                t('git.graph.copy'),
-              ),
+            onClick: () => copyCommitInfo([menu.commit]),
           },
           {
             label: t('git.graph.copyShownLabels'),
@@ -2619,6 +2653,7 @@ export function GitGraphView({
       <div className="flex min-h-[150px] flex-col" style={{ height: `${height * 100}%` }}>
         <div
           ref={table}
+          style={{ overflowAnchor: 'none' }}
           className="min-h-0 flex-1 overflow-auto"
           onScrollEnd={() => {
             programmaticScroll.current = false
@@ -2817,7 +2852,12 @@ export function GitGraphView({
                       tabIndex={0}
                       className={`grid h-7 cursor-pointer items-center text-xs ${selectedIds.has(row.commit.sha) ? 'bg-row-selected text-fg' : 'text-fg hover:bg-hover'} ${row.commit.sha === metadata?.head ? 'font-semibold' : ''}`}
                       style={{ gridTemplateColumns: rowColumns, height: ROW_HEIGHT }}
+                      onMouseDown={(event) => {
+                        if (event.button === 0 && !(event.target as Element).closest('button'))
+                          event.currentTarget.focus({ preventScroll: true })
+                      }}
                       onClick={(event) => selectRow(row.commit.sha, event)}
+                      onCopy={copySelectedRows}
                       onDoubleClick={(event) =>
                         event.shiftKey || event.ctrlKey || event.metaKey
                           ? undefined
@@ -2826,6 +2866,7 @@ export function GitGraphView({
                             : openAction(row.commit, 'checkout')
                       }
                       onKeyDown={(event) => {
+                        copySelectedRows(event)
                         if (event.key === 'Enter' || event.key === ' ') {
                           event.preventDefault()
                           selectRow(row.commit.sha, event)

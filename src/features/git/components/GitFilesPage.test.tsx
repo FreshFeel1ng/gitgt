@@ -205,6 +205,69 @@ describe('Git file status workflow', () => {
     expect(historyRow.querySelector('.git-file-name')?.textContent).toBe('src/new-file.tsx')
   })
 
+  it('keeps restored file rows aligned when the viewport clamps or a new revision replaces the list', async () => {
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(120)
+    const files = Array.from({ length: 100 }, (_, index) => ({
+      path: `file-${index}.ts`,
+      status: 'M',
+    }))
+    const props = {
+      selected: new Set<string>(),
+      conflicts: new Set<string>(),
+      staged: false,
+      disabled: false,
+      onSelect: vi.fn(),
+      onToggle: vi.fn(),
+      onSelectAll: vi.fn(),
+      onMenu: vi.fn(),
+      onDropFiles: vi.fn(),
+    }
+    await act(async () =>
+      renderer.render(
+        <GitStatusFiles {...props} files={files} tree={false} initialScrollTop={1403} />,
+      ),
+    )
+    const list = host.querySelector<HTMLElement>('[role="listbox"]')!
+    expect(list.scrollTop).toBe(1403)
+    expect(fileRow(list, 'file-50.ts').style.height).toBe('28px')
+    expect(list.querySelector<HTMLElement>('[role="option"]')?.parentElement?.style.top).toBe(
+      '1176px',
+    )
+    await act(async () => {
+      // The WebView can clamp the scroll position before delivering its next scroll event.
+      list.scrollTop = 0
+      renderer.render(
+        <GitStatusFiles
+          {...props}
+          files={files.slice(0, 3)}
+          tree={false}
+          initialScrollTop={1403}
+        />,
+      )
+    })
+    expect(list.querySelectorAll('[role="option"]')).toHaveLength(3)
+    const history = (revision: string) => (
+      <GitGraphFiles
+        files={files}
+        tree={false}
+        selected=""
+        onSelect={vi.fn()}
+        revision={revision}
+      />
+    )
+    await act(async () => renderer.render(history('first')))
+    const historyList = host.querySelector<HTMLElement>('[role="list"]')!
+    await act(async () => {
+      historyList.scrollTop = 1200
+      historyList.dispatchEvent(new Event('scroll'))
+    })
+    expect(historyList.querySelector('[title="file-50.ts"]')).not.toBeNull()
+    await act(async () => renderer.render(history('second')))
+    expect(historyList.scrollTop).toBe(0)
+    expect(historyList.querySelector<HTMLElement>('[role="listitem"]')?.title).toBe('file-0.ts')
+    expect(historyList.querySelector<HTMLElement>('[role="listitem"]')?.style.height).toBe('24px')
+  })
+
   it('aligns the root tree marker with the row checkbox and reserves scroll width only in tree mode', async () => {
     const files = [
       { path: 'root/nested/file.ts', status: 'M' },
