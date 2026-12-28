@@ -48,14 +48,14 @@ export type AiContext = {
   omitted?: boolean
   cacheable?: boolean
 }
-export type Usage = {
+type Usage = {
   input: number
   output: number
   cached: number
   cacheWrite?: number
   reasoning?: number
 }
-export type ContextUsage = { used: number; window?: number | null; estimated: boolean }
+type ContextUsage = { used: number; window?: number | null; estimated: boolean }
 export type AiReply = {
   text: string
   usage?: Usage

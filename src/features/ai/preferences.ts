@@ -29,7 +29,7 @@ export const AI_TASKS = [
   'assistant',
 ] as const
 export type AiTaskKind = (typeof AI_TASKS)[number]
-export type TaskRoutes = Partial<Record<AiTaskKind, Partial<AiRoute>>>
+type TaskRoutes = Partial<Record<AiTaskKind, Partial<AiRoute>>>
 
 export const AI_PRESETS = {
   gold: ['#805400', '#a32869', '#f4ce77', '#f2a7ce'],
@@ -41,7 +41,7 @@ export const AI_PRESETS = {
 export const AI_ICONS = ['sparkles', 'star', 'robot', 'wand', 'brain'] as const
 export type AiIcon = (typeof AI_ICONS)[number]
 export const AI_AGENTS = ['codex', 'claude', 'opencode', 'gemini', 'copilot', 'cursor'] as const
-export type AiColor = keyof typeof AI_PRESETS | 'custom'
+type AiColor = keyof typeof AI_PRESETS | 'custom'
 export const AI_CONTEXT_DAYS = productPreferences.aiContextDays
 export type AiPreferences = AiRoute & {
   assistantEnabled: boolean
