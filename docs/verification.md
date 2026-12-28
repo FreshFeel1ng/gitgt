@@ -22,7 +22,8 @@ unavailable. The checks did not exercise installed Agents or Windows runtime beh
 
 ## AI review and conflict prompts
 
-Focused tests inspect outgoing prompts and simulate Agent responses for staged review, selected
+Focused tests inspect outgoing prompts for impact-based triage, brief low-risk conclusions and
+focused checks of interacting edits. They simulate Agent responses for staged review, selected
 excerpts, result summaries and conflict candidates. Summary-only, truncated and redacted inputs
 must disable automatic conflict application. These tests cover the request and application policy,
 not the accuracy of a particular model.

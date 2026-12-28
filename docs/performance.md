@@ -40,6 +40,10 @@ and fingerprint. A bounded cancellation record covers the gap between preflight 
 Cancellation wakes blocked pipe workers before joining them. A blocked draft retries on release,
 without polling, and reuses an unchanged draft after a chat.
 
+Pre-commit review requests a short conclusion and grade for low-impact edits. Deeper checks target
+meaningful behavior changes. Conflict resolution checks interactions where relevant. These are
+prompt instructions within the existing bounded snapshot and single request.
+
 Automatic AI discovery and commit suggestions require the active, focused, visible window.
 Visibility changes cancel delayed drafts and in-flight automatic AI requests; restored focus
 revalidates cached suggestions against the current change fingerprint. Native hide/minimize

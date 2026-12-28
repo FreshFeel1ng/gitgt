@@ -181,10 +181,10 @@ export function reviewAi(root: string, scope: AiScope, label: string, review?: '
   const target = reviewTarget(scope)
   const prompt =
     review === 'risk'
-      ? `检查${target}的提交风险。只检查暂存差异，排除未暂存改动和既有问题。若改动使既有问题成为新的可触发路径，说明触发条件的变化。逐个文件和变更块复核代码逻辑、语法、类型、导入导出和功能回归，包括微小改动。检查接口、边界、错误处理、配置、兼容性和安全性。每个问题给出文件、可核实的行号或符号、触发条件、实际影响和最小修复建议。发现风险或上下文不足时请用户确认，明确哪些只是待核实项。`
+      ? `检查${target}的提交风险。只关注暂存差异引入的问题，或因此新增的触发路径。先判断实际影响，按需核对代码逻辑、语法、类型、导入导出和功能回归。只列有依据的问题，给出位置、触发条件、影响和最小修复建议。存在实质风险或关键证据缺失时请用户确认。`
       : review === 'compare'
-        ? `对比当前分支与 ${target}，按左右标记分别说明独有提交，区分提交历史和最终代码差异。仅根据实际差异说明合并时需要核实的行为，不把同一文件的修改直接判为冲突。`
-        : `总结${target}，按选定范围说明改动目的、主要变化和影响。用文件或提交举证，区分提交描述与实际差异。多次修改同一功能时说明最终效果，标明无法确认的部分。`
+        ? `对比当前分支与 ${target}，概括两侧独有提交和最终差异，只提示有依据的合并风险。同一文件被修改不代表存在冲突。`
+        : `总结${target}，说明改动目的、主要变化和实际影响，合并重复改动。以差异为准，必要时引用文件或提交。`
   openAi(root, { label, scope, review, prompt: `${prompt}只读分析，不执行修改。` })
 }
 
@@ -194,7 +194,7 @@ export function explainAiExcerpt(root: string, scope: AiScope, label: string, se
     label,
     scope,
     review: 'excerpt',
-    prompt: `解释${reviewTarget(scope)}的选中片段，区分新增、删除和上下文行。只分析此片段，其他差异仅用于核对。说明实际行为和有证据的问题，不推断未展示的实现。只读分析，不执行修改。\n${excerpt}${excerpt.length < selection.length ? '\n[片段已截断]' : ''}`,
+    prompt: `解释${reviewTarget(scope)}的选中片段，只分析此片段，说明新增和删除如何改变行为。其他差异仅作背景，避免推断未展示的实现。只读分析，不执行修改。\n${excerpt}${excerpt.length < selection.length ? '\n[片段已截断]' : ''}`,
   })
 }
 

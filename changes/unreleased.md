@@ -2,7 +2,7 @@
 
 - Isolate worktree history operations and release cancelled AI tasks, including stops between preflight and execution. Resume interrupted commit drafts after chat and reuse valid suggestions.
 
-- Recheck even small changes against concrete triggers and impact. Separate supported findings from missing evidence and optional improvements.
+- Scale pre-commit review and conflict checks to the impact of changes. Keep low-risk conclusions brief and reserve detailed checks for material risks.
 - Require confirmation for conflict candidates based on partial evidence. Refine summaries, branch comparisons, error diagnosis and Action drafts.
 
 - Prioritize interactive AI requests over automatic commit drafts, show the first reply chunk immediately and ignore stale Codex turn events after resuming.

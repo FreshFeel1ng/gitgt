@@ -88,12 +88,11 @@ export async function resolveWithAi(
       label,
       scope: { kind: 'conflict', paths: [...previews.keys()] },
       prompt: [
-        'Resolve only the requested blocks. Use the actual marker ranges in each File section, including the base if present. Treat the combined diff as supporting evidence. Respect the current operation and preserve unrelated edits.',
+        'Resolve only the requested marker ranges from the File sections. Use both sides and the base when present. Preserve unrelated edits.',
         staticReview,
-        'After reconstructing each file with all proposed blocks in place, review the combined result across files for syntax, types, imports/exports, symbols, signatures, control flow and lost behavior. Check for duplicate effects when both sides do the same thing. Correct verified problems within scope and recheck.',
-        'Do not attribute pre-existing markers outside the selection to this proposal. For each file explain the choices, relevant evidence and any remaining uncertainty in reason. Use certain=true only when every requested block has a supported resolution. Set certain=false for ambiguity, a remaining issue or missing evidence essential to the merge. Never guess missing code.',
-        'Return each requested path and block ID once. Content replaces the whole marker range, excluding surrounding lines. Preserve indentation and the intended line endings. An empty string is valid only for an intentional deletion. Do not copy markers.',
-        'Return only a JSON object with a resolutions array. Each entry must contain path, boolean certain, reason in the requested language, and blocks (array of objects with string id and content). If there is no defensible candidate, return an empty blocks array with certain=false and explain why in reason.',
+        'For identical or independent edits, merge directly. For interacting changes, check the combined result across files for lost behavior, duplicate effects and relevant syntax, types or imports/exports. Correct demonstrated issues within scope.',
+        'Give a brief reason per file in the requested language. Set certain=true only when all requested blocks are resolved with sufficient evidence. Set certain=false for material ambiguity, remaining issues or missing essential context.',
+        'Return JSON only: a resolutions array of objects with path, boolean certain, reason and blocks (array of {id, content}). Use each requested path and ID once. Replace only marker ranges, preserving indentation and line endings. Empty content means deliberate deletion. If no candidate is defensible, return blocks:[] and explain why.',
         `Use these exact paths and block IDs: ${JSON.stringify(blocks)}`,
       ].join('\n'),
       onResult: async (reply) => {

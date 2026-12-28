@@ -289,7 +289,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       await flushAiBehaviors(root)
       if (!alive.current || taskId.current !== id) return
       const carryHistory = task.carryHistory ?? (manual || task.scope.kind === 'action')
-      const promptType = task.scope.kind === 'conflict' ? 'conflict' : manual ? 'chat' : 'review'
+      const promptType =
+        task.scope.kind === 'conflict' ? 'conflict' : manual && !reviewing ? 'chat' : 'review'
       const riskReview = reviewing && task.review === 'risk'
       const structuredOutput = reviewing ? reviewOutput(task.review) : ''
       const chatInstructions =
@@ -335,7 +336,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       }
       const partial = !full || context.truncated || context.omitted
       const limitation = riskReview
-        ? 'The supplied evidence is partial. Request user confirmation, identify the affected scope and explain what remains unverified. Do not conclude that the complete change is safe to commit.'
+        ? 'The supplied evidence is partial. Limit the conclusion to the visible scope. Ask for confirmation only if missing evidence affects a material decision.'
         : task.scope.kind === 'conflict'
           ? 'The supplied evidence is partial. Set certain=false and explain what is missing. Do not invent missing blocks.'
           : 'The supplied evidence is partial. Limit conclusions to visible data and identify relevant gaps.'
@@ -1127,7 +1128,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                     void run({
                       label: t('AI 修复错误'),
                       scope: lastReview.scope,
-                      prompt: `Based on the following review of this scope and the fresh change snapshot, propose the smallest valid unified git patch for existing files in this scope only. Treat the prior review as hypotheses. Recheck each finding against the fresh snapshot. Fix only demonstrated defects, preserve unrelated behavior and verify the resulting patch statically. Return only a patch with diff --git headers, no Markdown. If no justified correction is possible, explain what is missing without a patch. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
+                      prompt: `Use the fresh snapshot to confirm actionable findings. Propose the smallest unified Git patch for verified defects in existing files within scope. Preserve unrelated behavior. Return only the patch with diff --git headers, no Markdown. If no fix is justified, briefly explain why without a patch. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
                       canApply: (reply) => /^\s*(?:diff --git |```diff\s)/.test(reply.text),
                       onResult: async (reply, context) => {
                         const patch =

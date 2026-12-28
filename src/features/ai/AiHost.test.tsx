@@ -182,14 +182,17 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     const risk = vi.mocked(aiApi.run).mock.calls[2][0].prompt
     expect(risk).toContain('RiskLevel: 1-5')
     expect(risk).toContain('代码逻辑、语法、类型、导入导出和功能回归')
-    expect(risk).toContain('风险或上下文不足')
+    expect(risk).toContain('风险或关键证据缺失')
     expect(risk).toContain('请用户确认')
     expect(risk).toContain('The supplied evidence is partial')
-    expect(risk).toContain('at least 4 if missing context')
-    expect(risk).toContain('try to disprove')
-    expect(risk).toContain('one-line edits')
-    expect(risk).toContain('Never assign 5 for uncertainty alone')
-    expect(risk).toContain('排除未暂存改动和既有问题')
+    expect(risk).toContain('Triage by impact')
+    expect(risk).toContain('Skip deep review of cosmetic or behavior-neutral changes')
+    expect(risk).toContain('regardless of size')
+    expect(risk).toContain('stop after the conclusion and grade')
+    expect(risk).toContain('5 only for a demonstrated blocker')
+    expect(risk).toContain('only if missing evidence affects a material decision')
+    expect(risk).toContain('只关注暂存差异')
+    expect(risk).not.toMatch(/every changed hunk|one-line edits|逐个文件|微小改动/)
     await act(async () => finish())
     await act(async () => reviewAi(root, { kind: 'changes' }, 'Résumé'))
     const summary = vi.mocked(aiApi.run).mock.calls[3][0].prompt
@@ -218,6 +221,7 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     const excerpt = vi.mocked(aiApi.run).mock.calls[6][0].prompt
     expect(excerpt).toContain('只分析此片段')
     expect(excerpt).not.toContain('Score:')
+    expect(excerpt).not.toContain('Triage by impact')
     await act(async () => finish())
     const apply = vi.fn()
     for (const context of [{ omitted: true }, { truncated: true }, { large: true }]) {

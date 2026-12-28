@@ -19,7 +19,7 @@ it('reviews the combined candidate within the requested blocks and requires conf
       await resolveWithAi(root, targets, 'AI 处理', targets.length === 1 ? 'one' : undefined)
       const task = takeAiTask(root)!
       expect(task.scope.paths).toEqual(targets)
-      expect(task.prompt).toContain('review the combined result across files')
+      expect(task.prompt).toContain('check the combined result across files')
       expect(task.prompt).toContain('imports/exports')
       expect(task.prompt).toContain('lost behavior')
       expect(task.prompt).toContain('static inspection only')
@@ -35,8 +35,10 @@ it('reviews the combined candidate within the requested blocks and requires conf
       expect(autoApply()).toBe(true)
       expect(task.canApply!({ text: '{"resolutions":[]}', recovered: false })).toBe(false)
       expect(task.canApply!({ text: 'Not enough evidence', recovered: false })).toBe(false)
-      expect(task.prompt).toContain('try to disprove')
-      expect(task.prompt).toContain('every requested block')
+      expect(task.prompt).toContain('For identical or independent edits, merge directly')
+      expect(task.prompt).toContain('For interacting changes')
+      expect(task.prompt).toContain('all requested blocks are resolved')
+      expect(task.prompt).not.toMatch(/every changed hunk|one-line edits|try to disprove/)
       resolutions[0].reason = ' '
       expect(autoApply()).toBe(false)
       resolutions[0].reason = 'Both calls are needed.'
