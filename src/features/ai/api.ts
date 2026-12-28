@@ -41,6 +41,7 @@ export type AiContext = {
   carryTokens?: number
   large: boolean
   truncated: boolean
+  omitted?: boolean
   cacheable?: boolean
 }
 export type Usage = {

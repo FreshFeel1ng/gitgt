@@ -50,6 +50,7 @@ import {
   openAi,
   type AiTask,
 } from './entry'
+import { reviewOutput } from './review-prompts'
 import { aiAttachmentTone } from './attachment-tone'
 import { AiMascot, useMotionReduced } from './AiMascot'
 import { motionReduced, playAiActivation, playMascotPoke } from './motion'
@@ -231,8 +232,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
             reply.text.trim().replace(/^\x60{3}[^\n]*\n|\n\x60{3}$/g, ''),
           ) as { resolutions?: { path?: string; certain?: boolean }[] }
           const resolutions = Array.isArray(parsed.resolutions) ? parsed.resolutions : []
-          const complete =
-            resolutions.length > 0 && resolutions.every((item) => item.certain === true)
+          const complete = task.autoApply?.(reply) === true
           summary = `${t('AI 处理完成')} · ${resolutions.length} ${t('个文件已处理')}${
             complete ? '' : ` · ${t('仍需确认')}`
           }`
@@ -289,22 +289,20 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       const carryHistory = task.carryHistory ?? (manual || task.scope.kind === 'action')
       const promptType = task.scope.kind === 'conflict' ? 'conflict' : manual ? 'chat' : 'review'
       const riskReview = reviewing && task.review === 'risk'
-      const scoredSummary = reviewing && !riskReview && task.review !== 'compare'
-      const structuredOutput = reviewing
-        ? [
-            'Start with exactly one line in the form Summary: <one-sentence conclusion>.',
-            riskReview
-              ? 'For a pre-commit risk review, add RiskLevel: 1-5 and RiskLabel: using exactly one of these labels: 1 无风险可提交, 2 可优化可提交, 3 有风险可提交, 4 有风险不建议提交, 5 风险请勿提交. Use the highest applicable level. Reserve 1 and 2 for sufficiently reviewed changes without identified risks. Use at least 3 for risks, at least 4 if missing context prevents verification of essential behavior. Ask for user confirmation in Summary for any risk or insufficient context.'
-              : '',
-            scoredSummary
-              ? 'For an AI summary, add Score: <integer 0-100> near the beginning.'
-              : '',
-            'If a high or critical danger exists, add a line Risk: HIGH or Risk: CRITICAL. Distinguish verified facts from suggestions.',
-          ]
-            .filter(Boolean)
-            .join(' ')
-        : ''
-      const prompt = `${config.prompts[promptType]}\n${task.prompt}\n${structuredOutput}\n${manual && task.scope.kind === 'chat' ? 'If the user requests changes to existing tracked files, provide the proposed Git unified diff in a fenced diff code block for user approval.' : ''}\nReply in locale ${useSettings.getState().locale}.`
+      const structuredOutput = reviewing ? reviewOutput(task.review) : ''
+      const chatInstructions =
+        manual && task.scope.kind === 'chat'
+          ? 'Answer the current question using relevant attachments and verified project facts. Distinguish proposals from actions. If asked to change existing tracked files, provide a unified Git diff in a fenced diff block for approval.'
+          : ''
+      const prompt = [
+        config.prompts[promptType],
+        task.prompt,
+        structuredOutput,
+        chatInstructions,
+        `Reply in locale ${useSettings.getState().locale}.`,
+      ]
+        .filter(Boolean)
+        .join('\n')
       const context = await aiApi.context(root, task.scope, id, false, carryHistory)
       if (!alive.current || taskId.current !== id) return
       let full = true
@@ -329,6 +327,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         if (answer === 'cancel' || !alive.current || taskId.current !== id) return
         full = answer === 'full'
       }
+      const partial = !full || context.truncated || context.omitted
+      const limitation = riskReview
+        ? 'The supplied evidence is partial. Request user confirmation, identify the affected scope and explain what remains unverified. Do not conclude that the complete change is safe to commit.'
+        : task.scope.kind === 'conflict'
+          ? 'The supplied evidence is partial. Set certain=false and explain what is missing. Do not invent missing blocks.'
+          : 'The supplied evidence is partial. Limit conclusions to visible data and identify relevant gaps.'
       let receiving = true
       const reply = await aiApi.run(
         {
@@ -337,8 +341,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           route: chosenRoute,
           scope: task.scope,
           prompt:
-            riskReview && (!full || context.truncated)
-              ? `${prompt}\nThe supplied evidence is partial. Explicitly request user confirmation and identify what remains unverified. Do not conclude that the complete change is safe to commit.`
+            partial && (reviewing || task.scope.kind === 'conflict')
+              ? `${prompt}\n${limitation}`
               : prompt,
           label: requestLabel,
           fingerprint: context.fingerprint,
@@ -374,10 +378,11 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         setLastReview({ ...task, resultText })
       }
       let pendingApproval = false
-      const applyImmediately = task.autoApply?.(reply) === true
+      const applyImmediately =
+        !(task.scope.kind === 'conflict' && partial) && task.autoApply?.(reply) === true
       if (task.onResult) {
         if (applyImmediately) await applyTaskResult(task, reply, context)
-        else setCandidate({ task, reply, context })
+        else if (task.canApply?.(reply)) setCandidate({ task, reply, context })
       } else if (manual && task.scope.kind === 'chat') {
         const patch =
           reply.text.match(/\x60{3}diff\s*\n([\s\S]*?)\n\x60{3}/)?.[1] ??
@@ -1104,7 +1109,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                     void run({
                       label: t('AI 修复错误'),
                       scope: lastReview.scope,
-                      prompt: `Based on the following review of this scope and the fresh change snapshot, propose the smallest valid unified git patch for existing files in this scope only. Revalidate each finding before proposing a correction. Return only the patch with diff --git headers, no Markdown. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
+                      prompt: `Based on the following review of this scope and the fresh change snapshot, propose the smallest valid unified git patch for existing files in this scope only. Treat the prior review as hypotheses. Recheck each finding against the fresh snapshot. Fix only demonstrated defects, preserve unrelated behavior and verify the resulting patch statically. Return only a patch with diff --git headers, no Markdown. If no justified correction is possible, explain what is missing without a patch. Do not write files.\nReview evidence:\n${lastReview.resultText}`,
+                      canApply: (reply) => /^\s*(?:diff --git |```diff\s)/.test(reply.text),
                       onResult: async (reply, context) => {
                         const patch =
                           reply.text.trim().replace(/^\x60{3}[^\n]*\n|\n\x60{3}$/g, '') + '\n'

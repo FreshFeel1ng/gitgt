@@ -5,7 +5,15 @@ import { useSettings } from '../git/store/settings'
 import AiHost from './AiHost'
 import { aiApi } from './api'
 import { normalizeAi } from './preferences'
-import { openAi, attachAi, aiAttachments, reviewAi } from './entry'
+import {
+  openAi,
+  attachAi,
+  aiAttachments,
+  aiLabel,
+  reviewAi,
+  explainAiExcerpt,
+  resultSummaryAi,
+} from './entry'
 
 it('preserves the latest dialog intent across repeated dismissals and ignores callbacks from the old view', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -177,6 +185,10 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     expect(risk).toContain('请用户确认')
     expect(risk).toContain('The supplied evidence is partial')
     expect(risk).toContain('at least 4 if missing context')
+    expect(risk).toContain('try to disprove')
+    expect(risk).toContain('one-line edits')
+    expect(risk).toContain('Never assign 5 for uncertainty alone')
+    expect(risk).toContain('排除未暂存改动和既有问题')
     await act(async () => finish())
     await act(async () => reviewAi(root, { kind: 'changes' }, 'Résumé'))
     const summary = vi.mocked(aiApi.run).mock.calls[3][0].prompt
@@ -193,6 +205,52 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     expect(compare).not.toContain('Score:')
     expect(compare).not.toContain('RiskLevel:')
     await act(async () => finish())
+    await act(async () => resultSummaryAi(root, { kind: 'changes' }, 'Results'))
+    const result = vi.mocked(aiApi.run).mock.calls[5][0]
+    expect(result.carryHistory).toBe(true)
+    expect(result.prompt).toContain('实际行为记录')
+    expect(result.prompt).not.toContain('RiskLevel:')
+    await act(async () => finish())
+    await act(async () =>
+      explainAiExcerpt(root, { kind: 'staged' }, 'Selection', '-before\n+after'),
+    )
+    const excerpt = vi.mocked(aiApi.run).mock.calls[6][0].prompt
+    expect(excerpt).toContain('只分析此片段')
+    expect(excerpt).not.toContain('Score:')
+    await act(async () => finish())
+    const apply = vi.fn()
+    for (const context of [{ omitted: true }, { truncated: true }, { large: true }]) {
+      vi.mocked(aiApi.context).mockResolvedValueOnce({
+        fingerprint: 'conflict',
+        estimatedTokens: 10,
+        truncated: false,
+        large: false,
+        ...context,
+      })
+      await act(async () =>
+        openAi(root, {
+          label: 'Resolve',
+          scope: { kind: 'conflict' },
+          prompt: 'Resolve selected lines',
+          autoApply: () => true,
+          canApply: () => true,
+          onResult: apply,
+        }),
+      )
+      if (context.large) {
+        await act(async () =>
+          document.querySelectorAll<HTMLButtonElement>('.ai-decision button')[1].click(),
+        )
+      }
+      expect(vi.mocked(aiApi.run).mock.calls.at(-1)![0].prompt).toContain('Set certain=false')
+      await act(async () => finish())
+      expect(apply).not.toHaveBeenCalled()
+      expect(
+        Array.from(document.querySelectorAll('button')).some(
+          (button) => button.textContent === aiLabel(useSettings.getState().locale, '采用建议'),
+        ),
+      ).toBe(true)
+    }
   } finally {
     await act(async () => renderer.unmount())
     container.remove()

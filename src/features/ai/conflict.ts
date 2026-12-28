@@ -3,6 +3,7 @@ import { useGit } from '../git/store/git'
 import { useUi } from '../git/store/ui'
 import { aiApi, errorMessage, type AiReply } from './api'
 import { openAi, recordAiBehavior } from './entry'
+import { staticReview } from './review-prompts'
 
 type Resolution = {
   path: string
@@ -32,6 +33,8 @@ export async function resolveWithAi(
     const alreadyResolved: string[] = []
     for (const path of paths.slice(0, 32)) {
       const preview = await api.gitConflictPreview(root, path, crypto.randomUUID())
+      if (blockId && !preview.blocks.some((block) => block.id === blockId))
+        throw new Error('The selected conflict block has changed. Refresh the preview.')
       if (!preview.truncated && preview.blocks.length) previews.set(path, preview)
       else if (!preview.truncated) alreadyResolved.push(path)
     }
@@ -52,6 +55,7 @@ export async function resolveWithAi(
           !preview ||
           seen.has(resolution.path) ||
           !Array.isArray(resolution.blocks) ||
+          resolution.blocks.length === 0 ||
           new Set(resolution.blocks.map((block) => block.id)).size !== resolution.blocks.length ||
           resolution.blocks.some(
             (block) =>
@@ -64,6 +68,7 @@ export async function resolveWithAi(
           throw new Error('Agent returned a candidate outside the selected conflict.')
         seen.add(resolution.path)
       }
+      if (!candidates.length) throw new Error('Agent returned no conflict candidates.')
       return candidates
     }
     const apply = async (reply: AiReply) => {
@@ -71,25 +76,24 @@ export async function resolveWithAi(
       // file at application time, and record only the blocks that were actually replaced.
       for (const resolution of validated(reply)) {
         const preview = previews.get(resolution.path)!
-        if (resolution.blocks.length) {
-          await aiApi.applyConflict(root, resolution.path, preview.fingerprint, resolution.blocks)
-          void recordAiBehavior(
-            root,
-            'conflictApplied',
-            `${resolution.path}: ${resolution.blocks.length} block(s)`,
-          )
-        }
+        await aiApi.applyConflict(root, resolution.path, preview.fingerprint, resolution.blocks)
+        void recordAiBehavior(
+          root,
+          'conflictApplied',
+          `${resolution.path}: ${resolution.blocks.length} block(s)`,
+        )
       }
     }
     openAi(root, {
       label,
       scope: { kind: 'conflict', paths: [...previews.keys()] },
       prompt: [
-        'Resolve only the requested conflict blocks. Read the surrounding code, both sides and the base when available. Trace the affected callers and dependencies in the available read-only project context. Preserve the intended behavior of both sides, unrelated edits and business rules.',
-        'After drafting all requested resolutions, review the combined result across files before returning it. Check for remaining markers in the requested blocks, syntax and type errors, missing or duplicate imports/exports, unresolved symbols, mismatched signatures, broken control flow and lost behavior. Compare both sides for regressions, including error handling and edge cases. Correct problems within the selected blocks and review again.',
-        'Use static inspection only. Do not execute commands, tests or scripts, or edit the worktree. In each reason, briefly describe the preserved behavior, checks and any remaining uncertainty. Never claim a build or test passed without evidence.',
-        'Set certain=false for affected files if a decision is ambiguous, a regression or validation issue remains, or the available context is insufficient to assess correctness. Explain the options and any follow-up checks. Do not expand the edit scope.',
-        'Return JSON only: {"resolutions":[{"path":"path","certain":true,"reason":"explanation","blocks":[{"id":"block id","content":"merged text replacing the entire marker block"}]}]}.',
+        'Resolve only the requested blocks. Use the actual marker ranges in each File section, including the base if present. Treat the combined diff as supporting evidence. Respect the current operation and preserve unrelated edits.',
+        staticReview,
+        'After reconstructing each file with all proposed blocks in place, review the combined result across files for syntax, types, imports/exports, symbols, signatures, control flow and lost behavior. Check for duplicate effects when both sides do the same thing. Correct verified problems within scope and recheck.',
+        'Do not attribute pre-existing markers outside the selection to this proposal. For each file explain the choices, relevant evidence and any remaining uncertainty in reason. Use certain=true only when every requested block has a supported resolution. Set certain=false for ambiguity, a remaining issue or missing evidence essential to the merge. Never guess missing code.',
+        'Return each requested path and block ID once. Content replaces the whole marker range, excluding surrounding lines. Preserve indentation and the intended line endings. An empty string is valid only for an intentional deletion. Do not copy markers.',
+        'Return only a JSON object with a resolutions array. Each entry must contain path, boolean certain, reason in the requested language, and blocks (array of objects with string id and content). If there is no defensible candidate, return an empty blocks array with certain=false and explain why in reason.',
         `Use these exact paths and block IDs: ${JSON.stringify(blocks)}`,
       ].join('\n'),
       onResult: async (reply) => {
@@ -97,6 +101,13 @@ export async function resolveWithAi(
           await apply(reply)
         } finally {
           await useGit.getState().refresh(root, true, false)
+        }
+      },
+      canApply: (reply) => {
+        try {
+          return validated(reply).length > 0
+        } catch {
+          return false
         }
       },
       autoApply: (reply) => {
@@ -107,9 +118,10 @@ export async function resolveWithAi(
             items.every(
               (item) =>
                 item.certain === true &&
+                typeof item.reason === 'string' &&
+                item.reason.trim().length > 0 &&
                 item.blocks.length ===
-                  blocks.find((block) => block.path === item.path)?.blocks.length &&
-                item.blocks.length > 0,
+                  blocks.find((block) => block.path === item.path)?.blocks.length,
             )
           )
         } catch {

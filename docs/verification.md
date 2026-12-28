@@ -11,6 +11,13 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI review and conflict prompts
+
+Focused tests inspect outgoing prompts and simulate Agent responses for staged review, selected
+excerpts, result summaries and conflict candidates. Summary-only, truncated and redacted inputs
+must disable automatic conflict application. These tests cover the request and application policy,
+not the accuracy of a particular model.
+
 ## AI request and streaming regression
 
 On macOS, 25 native AI tests and 18 focused frontend tests covered draft preemption,

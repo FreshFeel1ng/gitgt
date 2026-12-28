@@ -28,7 +28,7 @@ import {
   AI_LOCATE_EVENT,
   aiLabel,
   attachAi,
-  openAi,
+  explainAiExcerpt,
   recordAiBehavior,
   reviewAi,
   resultSummaryAi,
@@ -1384,14 +1384,15 @@ export function GitFilesPage({ root }: { root: string }) {
                       ? {
                           label: aiT('AI 总结'),
                           run: (selection) =>
-                            openAi(root, {
-                              label: aiT('AI 总结'),
-                              scope: {
+                            explainAiExcerpt(
+                              root,
+                              {
                                 kind: chosen.staged ? 'staged' : 'changes',
                                 paths: [chosen.file.path],
                               },
-                              prompt: `Explain this selected diff excerpt and potential issues in ${chosen.file.path}:\n${selection.slice(0, 24000)}`,
-                            }),
+                              aiT('AI 总结'),
+                              selection,
+                            ),
                         }
                       : undefined
                   }

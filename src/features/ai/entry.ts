@@ -17,9 +17,10 @@ export type AiTask = {
   prompt: string
   onResult?: (reply: AiReply, context: AiContext) => void | Promise<void>
   autoApply?: (reply: AiReply) => boolean
+  canApply?: (reply: AiReply) => boolean
   conversation?: boolean
   carryHistory?: boolean
-  review?: 'risk' | 'compare'
+  review?: 'risk' | 'compare' | 'result' | 'excerpt'
 }
 const pendingBehaviors = new Map<string, Promise<void>>()
 /** Only observed UI/write outcomes are recorded. Git operations never wait for AI persistence. */
@@ -181,15 +182,25 @@ function reviewTarget(scope: AiScope): string {
         : '当前选中范围'
 }
 
-export function reviewAi(root: string, scope: AiScope, label: string, review?: AiTask['review']) {
+export function reviewAi(root: string, scope: AiScope, label: string, review?: 'risk' | 'compare') {
   const target = reviewTarget(scope)
   const prompt =
     review === 'risk'
-      ? `检查${target}的提交风险。以暂存差异为准，结合可用的周边代码、调用方和依赖，复核代码逻辑、语法、类型、导入导出和功能回归。对照改动前后的行为，检查接口、边界条件、错误处理、配置、兼容性和安全性。区分已验证事实、推测和未验证项，未运行的校验不得声称通过。发现风险或上下文不足时，在结论中明确请用户确认，列出影响、证据或缺失信息及具体复核步骤。尽量标明文件和行号，给出修复建议。`
+      ? `检查${target}的提交风险。只检查暂存差异，排除未暂存改动和既有问题。若改动使既有问题成为新的可触发路径，说明触发条件的变化。逐个文件和变更块复核代码逻辑、语法、类型、导入导出和功能回归，包括微小改动。检查接口、边界、错误处理、配置、兼容性和安全性。每个问题给出文件、可核实的行号或符号、触发条件、实际影响和最小修复建议。发现风险或上下文不足时请用户确认，明确哪些只是待核实项。`
       : review === 'compare'
-        ? `对比当前分支与 ${target}，说明各自独有的提交、主要差异及合并时需要注意的事项。`
-        : `总结${target}，说明改动目的、主要变化和影响范围。用具体文件或提交说明依据。`
+        ? `对比当前分支与 ${target}，按左右标记分别说明独有提交，区分提交历史和最终代码差异。仅根据实际差异说明合并时需要核实的行为，不把同一文件的修改直接判为冲突。`
+        : `总结${target}，按选定范围说明改动目的、主要变化和影响。用文件或提交举证，区分提交描述与实际差异。多次修改同一功能时说明最终效果，标明无法确认的部分。`
   openAi(root, { label, scope, review, prompt: `${prompt}只读分析，不执行修改。` })
+}
+
+export function explainAiExcerpt(root: string, scope: AiScope, label: string, selection: string) {
+  const excerpt = selection.slice(0, 24000)
+  openAi(root, {
+    label,
+    scope,
+    review: 'excerpt',
+    prompt: `解释${reviewTarget(scope)}的选中片段，区分新增、删除和上下文行。只分析此片段，其他差异仅用于核对。说明实际行为和有证据的问题，不推断未展示的实现。只读分析，不执行修改。\n${excerpt}${excerpt.length < selection.length ? '\n[片段已截断]' : ''}`,
+  })
 }
 
 export function resultSummaryAi(root: string, scope: AiScope, label: string) {
@@ -197,6 +208,8 @@ export function resultSummaryAi(root: string, scope: AiScope, label: string) {
   openAi(root, {
     label,
     scope,
-    prompt: `对${target}做一份 AI 工作结果总结。明确说明本次 AI 实际完成了什么，哪些修改已经被 GitGT 采用或写入，哪些仍只是建议，给出未解决风险、修复建议和后续待办。只能引用当前上下文和会话中可验证的事实，不要把建议说成已执行，也不要执行修改。`,
+    review: 'result',
+    carryHistory: true,
+    prompt: `对${target}做一份 AI 工作结果总结。根据 GitGT 实际行为记录区分已采纳、仅建议、执行失败和待确认的事项，核对当前差异。草稿回填不代表保存、运行或提交。缺少记录时说明无法确认，不推断改动作者。只列有依据的风险、建议和后续待办。只读分析，不执行修改。`,
   })
 }

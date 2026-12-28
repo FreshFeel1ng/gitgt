@@ -145,7 +145,7 @@ export function GitErrorDialog() {
                 openAi(failure.root, {
                   label: aiLabel(locale, 'AI 修复错误'),
                   scope: { kind: 'error' },
-                  prompt: `Analyze this Git failure, explain the cause, and propose safe recovery steps. Error: ${text.slice(0, 24000)}`,
+                  prompt: `Diagnose this Git failure using the diagnostic and current repository state. Distinguish the failed operation from any partial progress. Cite the evidence, explain uncertainty and propose the least disruptive recovery and verification steps. Preserve local changes and in-progress operations. Do not run commands, assume a clean worktree or suggest destructive shortcuts.\nDiagnostic${text.length > 24000 ? ' (truncated)' : ''}: ${text.slice(0, 24000)}`,
                 })
               }
             >

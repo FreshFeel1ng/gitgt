@@ -27,11 +27,19 @@ it('reviews the combined candidate within the requested blocks and requires conf
       const resolutions = targets.map((path) => ({
         path,
         certain: true,
+        reason: 'Both calls are independently required.',
         blocks: [{ id: 'one', content: 'read(); write()' }],
       }))
       const autoApply = () =>
         task.autoApply!({ text: JSON.stringify({ resolutions }), recovered: false })
       expect(autoApply()).toBe(true)
+      expect(task.canApply!({ text: '{"resolutions":[]}', recovered: false })).toBe(false)
+      expect(task.canApply!({ text: 'Not enough evidence', recovered: false })).toBe(false)
+      expect(task.prompt).toContain('try to disprove')
+      expect(task.prompt).toContain('every requested block')
+      resolutions[0].reason = ' '
+      expect(autoApply()).toBe(false)
+      resolutions[0].reason = 'Both calls are needed.'
       resolutions[0].certain = false
       expect(autoApply()).toBe(false)
     }

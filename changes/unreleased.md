@@ -1,5 +1,8 @@
 # Unreleased
 
+- Recheck even small changes against concrete triggers and impact. Separate supported findings from missing evidence and optional improvements.
+- Require confirmation for conflict candidates based on partial evidence. Refine summaries, branch comparisons, error diagnosis and Action drafts.
+
 - Prioritize interactive AI requests over automatic commit drafts, show the first reply chunk immediately and ignore stale Codex turn events after resuming.
 - Reuse the macOS login environment between requests and avoid rereading saved history after a reply.
 

@@ -81,7 +81,7 @@ import {
   useAiAvailable,
   aiLabel,
   attachAi,
-  openAi,
+  explainAiExcerpt,
   reviewAi,
   resultSummaryAi,
 } from '../../ai/entry'
@@ -3294,16 +3294,17 @@ export function GitGraphView({
                   ? {
                       label: aiSummary,
                       run: (selection) =>
-                        openAi(root, {
-                          label: aiSummary,
-                          scope: {
+                        explainAiExcerpt(
+                          root,
+                          {
                             kind: 'commit',
                             revision: selected,
                             parent: selectedParent ?? '',
                             paths: visibleFile ? [visibleFile] : [],
                           },
-                          prompt: `Explain the selected historical diff excerpt and any issues:\n${selection.slice(0, 24000)}`,
-                        }),
+                          aiSummary,
+                          selection,
+                        ),
                     }
                   : undefined
               }

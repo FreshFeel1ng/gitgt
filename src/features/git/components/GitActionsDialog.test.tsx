@@ -511,6 +511,11 @@ it('continues a generated Action against the latest draft and releases the bindi
     await act(async () => button.click())
     const task = takeAiTask(root)!
     expect(task.prompt).toContain('echo old')
+    expect(task.prompt).toContain('or execute the script')
+    expect(task.autoApply?.({ text: 'Which executable should I use?', recovered: false })).toBe(
+      false,
+    )
+    expect(task.autoApply?.(reply('echo hello'))).toBe(true)
     await act(async () => task.onResult!(reply('echo hello'), context))
     expect(host.querySelector('textarea')?.value).toBe('echo hello')
     const followup = draft!.task('Add completion')!

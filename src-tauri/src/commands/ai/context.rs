@@ -44,6 +44,8 @@ pub struct Context {
     pub carry_tokens: usize,
     pub large: bool,
     pub truncated: bool,
+    // Redaction is independent of request size and must not trigger the large-request dialog.
+    pub omitted: bool,
     pub cacheable: bool,
 }
 
@@ -235,11 +237,13 @@ pub fn collect(
     let mut summary = project_header(root, &status);
     let mut full = String::new();
     let mut truncated = scope.items.len() > 64;
+    let mut omitted = false;
     if scope.kind == "chat" {
         let base = collect_single(app, root, &status, scope, true, cancel)?;
         summary = base.summary;
         full = base.full;
         truncated |= base.truncated;
+        omitted |= base.omitted;
     }
     let mut seen = Vec::new();
     let mut identity = Sha256::new();
@@ -258,6 +262,7 @@ pub fn collect(
         let context = collect_single(app, root, &status, item, false, cancel)?;
         identity.update(context.fingerprint.as_bytes());
         truncated |= context.truncated;
+        omitted |= context.omitted;
         let heading = format!("\nSelected {} {}\n", item.kind, item.revision);
         truncated |= add_text(&mut summary, &heading, SUMMARY_LIMIT);
         truncated |= add_text(&mut summary, &context.summary, SUMMARY_LIMIT);
@@ -265,6 +270,7 @@ pub fn collect(
         truncated |= add_text(&mut full, &context.full, FULL_LIMIT);
     }
     let mut context = finish(summary, full, truncated)?;
+    context.omitted = omitted;
     identity.update(context.fingerprint.as_bytes());
     context.fingerprint = format!("{:x}", identity.finalize());
     Ok(context)
@@ -398,6 +404,7 @@ fn collect_single(
         }
     }
     let mut truncated = paths.len() > PATH_LIMIT;
+    let mut omitted = false;
     let mut cacheable = !truncated;
     let mut identity = Sha256::new();
     paths.truncate(PATH_LIMIT);
@@ -476,7 +483,7 @@ fn collect_single(
             )?;
             truncated |= add_text(
                 &mut summary,
-                &format!("\nUnique commits:\n{log}"),
+                &format!("\nUnique commits (up to 100, < HEAD, > {sha}):\n{log}"),
                 SUMMARY_LIMIT,
             );
         }
@@ -501,7 +508,8 @@ fn collect_single(
             .filter(|path| !sensitive_path(path))
             .cloned()
             .collect();
-        if !paths.is_empty() && safe_paths.len() != paths.len() {
+        if safe_paths.len() != paths.len() {
+            omitted = true;
             add_text(
                 &mut summary,
                 "\nSensitive configuration contents omitted.\n",
@@ -538,7 +546,9 @@ fn collect_single(
             let (diff, digest, clipped) = diff_snapshot(&root_text, &patch_args, cancel)?;
             identity.update(digest);
             truncated |= clipped;
-            truncated |= add_text(&mut full, &super::redact(&diff), FULL_LIMIT);
+            let (diff, hidden) = super::redact_evidence(&diff);
+            omitted |= hidden;
+            truncated |= add_text(&mut full, &diff, FULL_LIMIT);
         }
         if scope.kind == "changes" || scope.kind == "conflict" {
             for path in safe_paths.iter().filter(|path| {
@@ -557,15 +567,19 @@ fn collect_single(
                         bytes.truncate(32 * 1024);
                         if let Ok(text) = String::from_utf8(bytes) {
                             if !text.contains('\0') {
+                                let (text, hidden) = super::redact_evidence(&text);
+                                omitted |= hidden;
                                 truncated |= add_text(
                                     &mut full,
-                                    &format!("\nFile {path}:\n{}", super::redact(&text)),
+                                    &format!("\nFile {path}:\n{text}"),
                                     FULL_LIMIT,
                                 );
+                                continue;
                             }
                         }
                     }
                 }
+                omitted = true;
             }
         }
     }
@@ -721,6 +735,7 @@ fn collect_single(
         return Err(AppError::c("git.readCancelled"));
     }
     let mut context = finish(summary, full, truncated)?;
+    context.omitted = omitted;
     identity.update(context.fingerprint.as_bytes());
     context.fingerprint = format!("{:x}", identity.finalize());
     context.cacheable = cacheable;
@@ -742,6 +757,7 @@ fn finish(summary: String, full: String, truncated: bool) -> AppResult<Context> 
         carry_tokens: 0,
         large: truncated || estimated_tokens > 24_000,
         truncated,
+        omitted: false,
         cacheable: !truncated,
     })
 }
