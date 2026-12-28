@@ -11,6 +11,17 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## MeiMei interaction and motion
+
+Frontend tests exercise single and double clicks with AI enabled and disabled, long presses,
+reduced motion, holiday cast changes, queued refreshes, project switches and interrupted exits.
+An isolated macOS WKWebView used the local AoraBot bundle, a simulated project and synthetic
+clicks. Both double clicks requested refresh and Fetch. Only the AI-enabled single click toggled
+chat. The interrupted exit did not dispose the reopened character. Activation, exit and reopening
+preserved the sampled position and opacity at the handoff. Across two runs including footer
+walking, median animation frame callback intervals were 13 ms, with 95th percentiles of 15 and
+14 ms and maxima of 72 and 26 ms. These are local callback samples from a focused window.
+
 ## AI branch comparison and check labels
 
 Native fixtures covered identical commits, different commits with identical trees, a one-line

@@ -9,12 +9,18 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { isWindowForeground, observeWindowForeground } from '../../lib/application-visibility'
 import { translate } from '../../i18n'
 import type { Locale } from '../../shared/locale'
 import type { Gesture } from './mascot-speech'
-import { mascotHop, motionReduced } from './motion'
+import {
+  mascotBounds,
+  mascotTravel,
+  motionReduced,
+  playMascotTravel,
+  stopMascotTravel,
+} from './motion'
 
+const doubleClickDelay = 320
 const Character = lazy(() => import('./MascotCharacter'))
 const fallback = (
   <span className="ai-mascot-fallback" aria-hidden="true">
@@ -85,6 +91,8 @@ export function AiMascot({
   clickId,
   projectRoot,
   activeMotion = false,
+  foreground = false,
+  reduced = false,
   interactive = true,
   compact = false,
 }: {
@@ -98,13 +106,13 @@ export function AiMascot({
   clickId?: number
   projectRoot?: string | null
   activeMotion?: boolean
+  foreground?: boolean
+  reduced?: boolean
   interactive?: boolean
   compact?: boolean
 }) {
   const [look, setLook] = useState(() => Math.floor(Math.random() * 96))
   const [ready, setReady] = useState(false)
-  const [foreground, setForeground] = useState(isWindowForeground)
-  const reduced = useMotionReduced()
   const anchor = useRef<HTMLSpanElement>(null)
   const position = useRef(0)
   const figure = useRef<HTMLSpanElement>(null)
@@ -112,80 +120,71 @@ export function AiMascot({
   const click = useRef<number | undefined>(undefined)
   const held = useRef(false)
   const introduced = useRef(false)
-  const moving = useRef<Animation | undefined>(undefined)
   const swapping = useRef<Animation | undefined>(undefined)
+  const lastSwap = useRef(-Infinity)
+  const previousState = useRef(state)
+  const previousClick = useRef(clickId)
   const label = translate(locale as Locale, '小美')
-  useEffect(
-    () => (activeMotion ? observeWindowForeground(setForeground) : undefined),
-    [activeMotion],
-  )
-  const arrived = useCallback(() => setReady(true), [])
+  const nextLook = useRef((value: number, step: number) => value + step)
+  const arrived = useCallback((next?: typeof nextLook.current) => {
+    if (next) nextLook.current = next
+    setReady(true)
+  }, [])
   const animated = foreground && !reduced && ready
-  const vary = useCallback(() => {
-    const step = 1 + Math.floor(Math.random() * 97)
-    setLook((value) => value + step)
-    swapping.current?.cancel()
-    if (animated)
-      swapping.current = figure.current?.animate?.(
+  const react = useCallback(
+    (click: boolean) => {
+      const node = figure.current
+      if (!animated || !node?.animate) return
+      const start = swapping.current ? getComputedStyle(node).transform : 'scale(1)'
+      swapping.current?.cancel()
+      const action = node.animate(
         [
-          { transform: 'scale(0.82, 1.12)' },
-          { transform: 'scale(1.13, 0.94)', offset: 0.62 },
+          { transform: start },
+          { transform: click ? 'scale(1.05, 0.9)' : 'scale(0.82, 1.12)', offset: 0.18 },
+          {
+            transform: click ? 'translateY(-7px) scale(0.94, 1.12)' : 'scale(1.13, 0.94)',
+            offset: 0.55,
+          },
           { transform: 'scale(1)' },
         ],
-        { duration: 360, easing: 'ease-out' },
+        { duration: click ? 420 : 360, easing: 'ease-out' },
       )
-  }, [animated])
+      swapping.current = action
+      void action.finished?.then(
+        () => {
+          if (swapping.current === action) swapping.current = undefined
+        },
+        () => {},
+      )
+    },
+    [animated],
+  )
+  const vary = useCallback(() => {
+    lastSwap.current = performance.now()
+    const step = 1 + Math.floor(Math.random() * 64)
+    const choose = nextLook.current
+    setLook((value) => choose(value, step))
+    react(false)
+  }, [react])
   useEffect(() => {
     const slot = anchor.current?.closest<HTMLElement>('[data-ai-mascot-slot]')
     if (!activeMotion || !slot) return
     let bar: Element | null = null
-    const bounds = () => {
-      const left = slot.offsetLeft + (slot.offsetParent?.getBoundingClientRect().left ?? 0)
-      const obstacles = slot
-        .closest('.statusbar')
-        ?.querySelectorAll('.statusbar-right, [data-install-update]:not([hidden])')
-      const right = Math.min(
-        window.innerWidth,
-        ...Array.from(obstacles ?? [], (node) => node.getBoundingClientRect().left),
-      )
-      return { left, room: Math.max(0, right - left - slot.offsetWidth - 12) }
-    }
+    const bounds = () => mascotBounds(slot)
     const alignCaption = (left: number) => {
       const remaining = window.innerWidth - left - position.current
       slot.style.setProperty('--mascot-caption-offset', `${Math.min(0, remaining - 190)}px`)
     }
-    const place = (x: number) => {
-      moving.current?.cancel()
+    const place = (x: number, left: number) => {
       position.current = x
-      alignCaption(bounds().left)
+      alignCaption(left)
       slot.style.transform = `translateX(${x}px)`
-    }
-    const hop = (from: number, to: number, entrance: boolean) => {
-      const frames = mascotHop(from, to, entrance)
-      const replay = entrance && introduced.current
-      // Join the current pose before the next entrance, even mid-hop.
-      if (replay) {
-        const pose = getComputedStyle(slot)
-        for (const frame of frames) {
-          frame.offset = 0.22 + frame.offset * 0.78
-          frame.opacity = 1
-        }
-        frames.unshift({ transform: pose.transform, opacity: Number(pose.opacity), offset: 0 })
-      }
-      place(to)
-      moving.current = slot.animate?.(frames, {
-        duration: replay ? 1980 : entrance ? 1550 : 1250,
-        easing: 'linear',
-      })
     }
     const enter = () => {
       if (!animated || slot.hasAttribute('data-exiting')) return
-      const { left, room } = bounds()
-      const center = Math.min(
-        room,
-        Math.max(0, window.innerWidth / 2 - left - slot.offsetWidth / 2),
-      )
-      hop(center, 0, true)
+      const { center, left } = bounds()
+      playMascotTravel(slot, center, 0, introduced.current ? 'replay' : 'enter')
+      place(0, left)
       introduced.current = true
       schedule()
     }
@@ -193,8 +192,11 @@ export function AiMascot({
     window.addEventListener('gitgt:ai-activated', enter)
     const resize = () => {
       const { left, room } = bounds()
-      if (position.current > room) place(room)
-      else alignCaption(left)
+      if (slot.hasAttribute('data-exiting')) return
+      if (position.current > room) {
+        stopMascotTravel(slot)
+        place(room, left)
+      } else alignCaption(left)
     }
     const observer = typeof ResizeObserver === 'undefined' ? null : createLayoutObserver(resize)
     const observeBar = () => {
@@ -221,10 +223,11 @@ export function AiMascot({
         () => {
           if (
             !slot.matches(':hover') &&
+            !mascotTravel(slot) &&
             !slot.querySelector(':focus-visible') &&
             !slot.hasAttribute('data-exiting')
           ) {
-            const { room } = bounds()
+            const { room, left } = bounds()
             if (room >= 32) {
               const target = Math.random() * room
               const to =
@@ -233,7 +236,8 @@ export function AiMascot({
                   : position.current > room / 2
                     ? 0
                     : room
-              hop(position.current, to, false)
+              playMascotTravel(slot, position.current, to, 'walk')
+              place(to, left)
             }
           }
           schedule()
@@ -248,7 +252,7 @@ export function AiMascot({
       window.removeEventListener('gitgt:rendered', observeBar)
       observer?.disconnect()
       window.clearTimeout(timer)
-      moving.current?.cancel()
+      if (!slot.hasAttribute('data-exiting')) stopMascotTravel(slot)
     }
   }, [activeMotion, animated, reduced])
   useEffect(() => {
@@ -257,44 +261,50 @@ export function AiMascot({
     return () => {
       window.clearInterval(timer)
       swapping.current?.cancel()
+      swapping.current = undefined
     }
   }, [activeMotion, animated, vary])
   useEffect(() => {
-    if (activeMotion && state !== 'idle' && state !== 'click' && animated) vary()
+    const changed = previousState.current !== state
+    previousState.current = state
+    if (
+      activeMotion &&
+      changed &&
+      state !== 'idle' &&
+      state !== 'click' &&
+      animated &&
+      performance.now() - lastSwap.current >= 360
+    )
+      vary()
   }, [activeMotion, state, animated, vary])
   useEffect(() => {
     if (animated) return
-    moving.current?.cancel()
+    const slot = anchor.current?.closest<HTMLElement>('[data-ai-mascot-slot]')
+    if (slot?.hasAttribute('data-exiting')) mascotTravel(slot)?.finish?.()
     swapping.current?.cancel()
     if (!foreground) {
       window.clearTimeout(press.current)
       window.clearTimeout(click.current)
     }
   }, [animated, foreground])
+  const resume = useCallback(() => {
+    window.clearTimeout(press.current)
+    const slot = anchor.current?.closest<HTMLElement>('[data-ai-mascot-slot]')
+    const animation = slot && mascotTravel(slot)
+    if (animation?.playState === 'paused') animation.play()
+  }, [])
   useEffect(
     () => () => {
-      window.clearTimeout(press.current)
       window.clearTimeout(click.current)
       held.current = false
+      resume()
     },
-    [projectRoot],
+    [projectRoot, resume],
   )
   useEffect(() => {
-    if (!clickId || !animated) return
-    const action = figure.current?.animate?.(
-      [
-        { transform: 'scale(1.05, 0.9)' },
-        { transform: 'translateY(-7px) scale(0.94, 1.12)', offset: 0.4 },
-        { transform: 'scale(1)' },
-      ],
-      { duration: 420, easing: 'ease-out' },
-    )
-    return () => action?.cancel()
-  }, [clickId, animated])
-  const finishPress = () => {
-    window.clearTimeout(press.current)
-    if (moving.current?.playState === 'paused') moving.current.play()
-  }
+    if (clickId && clickId !== previousClick.current) react(true)
+    previousClick.current = clickId
+  }, [clickId, react])
   const content = (
     <span
       className="ai-mascot-travel"
@@ -332,7 +342,9 @@ export function AiMascot({
           onPointerDown={(event) => {
             if (event.button !== 0 || !onLongPress) return
             if (event.detail > 1) window.clearTimeout(click.current)
-            if (moving.current?.playState === 'running') moving.current.pause()
+            const slot = anchor.current?.closest<HTMLElement>('[data-ai-mascot-slot]')
+            const animation = slot && mascotTravel(slot)
+            if (animation?.playState === 'running') animation.pause()
             held.current = false
             window.clearTimeout(press.current)
             press.current = window.setTimeout(() => {
@@ -341,22 +353,26 @@ export function AiMascot({
               onLongPress()
             }, 620)
           }}
-          onPointerUp={finishPress}
-          onPointerCancel={finishPress}
-          onPointerLeave={finishPress}
+          onPointerUp={() => {
+            window.clearTimeout(press.current)
+            // Keep a moving target still while the browser decides whether this was a double click.
+            if (held.current) resume()
+            else press.current = window.setTimeout(resume, doubleClickDelay + 20)
+          }}
+          onPointerCancel={resume}
+          onPointerLeave={resume}
           onClick={(event) => {
-            if (held.current) {
-              held.current = false
-              return
-            }
+            if (held.current && event.detail) return
             if (!event.detail) onActivate?.()
             else if (event.detail === 1)
               click.current = window.setTimeout(() => {
                 if (!anchor.current?.closest('[data-exiting]')) onActivate?.()
-              }, 240)
+              }, doubleClickDelay)
           }}
           onDoubleClick={() => {
             window.clearTimeout(click.current)
+            resume()
+            if (held.current || anchor.current?.closest('[data-exiting]')) return
             vary()
             onDoubleClick?.()
           }}

@@ -10,9 +10,9 @@ import { setAiBackground, setAiForeground } from './entry'
 import type { UpdateState } from '../../lib/api'
 
 vi.mock('./MascotCharacter', () => ({
-  default: ({ arrived }: { arrived: () => void }) => {
+  default: ({ arrived, look }: { arrived: () => void; look: number }) => {
     useEffect(arrived, [arrived])
-    return null
+    return <span data-look={look} />
   },
 }))
 
@@ -71,6 +71,88 @@ it('keeps the caption above the AI entry without intercepting clicks', () => {
     fixture.remove()
   }
 })
+it.each([true, false])(
+  'double click changes the portrait and refreshes once with AI availability %s',
+  async (available) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    vi.useFakeTimers()
+    const slot = document.createElement('span')
+    slot.dataset.aiMascotSlot = ''
+    document.body.append(slot)
+    const shell = mountShellMascot(slot)
+    const refreshAndFetch = vi.fn()
+    const toggle = vi.fn()
+    const root = '/project'
+    const stop = publishMascotProject({
+      root,
+      available,
+      busy: null,
+      refreshing: false,
+      refreshAndFetch,
+    })
+    window.addEventListener('gitgt:mascot-toggle', toggle)
+    const render = (path: string | null) =>
+      act(async () =>
+        shell.render({
+          root: path,
+          locale: 'en',
+          update: { state: 'idle', version: '', progress: '' },
+        }),
+      )
+    const portrait = () => slot.querySelector<HTMLElement>('[data-look]')!.dataset.look
+    try {
+      await render(root)
+      await act(async () => vi.dynamicImportSettled())
+      const button = slot.querySelector('button')!
+      const doubleClick = () =>
+        act(async () => {
+          for (const detail of [1, 2]) {
+            for (const type of ['pointerdown', 'pointerup', 'click'])
+              button.dispatchEvent(new MouseEvent(type, { bubbles: true, detail }))
+            if (detail === 1) vi.advanceTimersByTime(290)
+          }
+          button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+          vi.advanceTimersByTime(400)
+        })
+      const before = portrait()
+      await doubleClick()
+      expect(portrait()).not.toBe(before)
+      expect(refreshAndFetch).toHaveBeenCalledOnce()
+      expect(toggle).not.toHaveBeenCalled()
+      await act(async () => button.click())
+      expect(toggle).toHaveBeenCalledTimes(available ? 1 : 0)
+      await render(null)
+      await doubleClick()
+      expect(refreshAndFetch).toHaveBeenCalledOnce()
+      await render(root)
+      document.documentElement.dataset.reduceMotion = 'true'
+      await act(async () => {})
+      const previous = portrait()
+      await doubleClick()
+      expect(portrait()).not.toBe(previous)
+      expect(refreshAndFetch).toHaveBeenCalledTimes(2)
+      await act(async () => {
+        button.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, detail: 1 }))
+        vi.advanceTimersByTime(630)
+        button.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, detail: 1 }))
+        button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }))
+        vi.advanceTimersByTime(350)
+      })
+      expect(toggle).toHaveBeenCalledTimes(available ? 1 : 0)
+    } finally {
+      await act(async () => shell.dispose())
+      window.removeEventListener('gitgt:mascot-toggle', toggle)
+      stop()
+      slot.remove()
+      delete document.documentElement.dataset.reduceMotion
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  },
+)
+
 it('keeps update feedback live, restores click feedback and stops idle speech when hidden', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
@@ -115,7 +197,7 @@ it('keeps update feedback live, restores click feedback and stops idle speech wh
       click(1)
       click(2)
       button.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
-      vi.advanceTimersByTime(250)
+      vi.advanceTimersByTime(350)
     })
     expect(toggle).not.toHaveBeenCalled()
     await act(async () => {
@@ -123,12 +205,12 @@ it('keeps update feedback live, restores click feedback and stops idle speech wh
       vi.advanceTimersByTime(630)
       button.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
       click(1)
-      vi.advanceTimersByTime(250)
+      vi.advanceTimersByTime(350)
     })
     expect(toggle).not.toHaveBeenCalled()
     await act(async () => click(1))
     await render('idle', '', '/another')
-    await act(async () => vi.advanceTimersByTime(250))
+    await act(async () => vi.advanceTimersByTime(350))
     expect(toggle).not.toHaveBeenCalled()
     await render('idle')
     await act(async () => {
@@ -181,7 +263,7 @@ it('restarts the walking interval when AI activation interrupts an existing move
   const slot = document.createElement('span')
   slot.dataset.aiMascotSlot = ''
   document.body.append(slot)
-  const animate = vi.fn(() => ({ cancel: vi.fn() }))
+  const animate = vi.fn(() => ({ cancel: vi.fn(), finished: Promise.resolve() }))
   Object.defineProperty(slot, 'animate', { value: animate })
   const shell = mountShellMascot(slot)
   try {
@@ -207,6 +289,49 @@ it('restarts the walking interval when AI activation interrupts an existing move
     await act(async () => shell.dispose())
     slot.remove()
     vi.useRealTimers()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('ignores a stale exit after reopening and finishes immediately when motion is reduced', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const slot = document.createElement('span')
+  slot.dataset.aiMascotSlot = ''
+  document.body.append(slot)
+  const finishes: (() => void)[] = []
+  slot.animate = () => {
+    const finished = new Promise<void>((resolve) => finishes.push(resolve))
+    return { cancel: vi.fn(), finished, finish: finishes.at(-1) } as unknown as Animation
+  }
+  const shell = mountShellMascot(slot)
+  const props = {
+    locale: 'en' as const,
+    root: null,
+    update: { state: 'idle' as const, version: '', progress: '' },
+  }
+  const done = vi.fn()
+  try {
+    await act(async () => shell.render(props))
+    await act(async () => vi.dynamicImportSettled())
+    shell.leave(done)
+    const stale = finishes.at(-1)!
+    expect(slot.inert).toBe(true)
+    await act(async () => shell.render(props))
+    stale()
+    await Promise.resolve()
+    expect(done).not.toHaveBeenCalled()
+    expect(slot.inert).toBe(false)
+    expect(slot.hasAttribute('data-exiting')).toBe(false)
+    shell.leave(done)
+    document.documentElement.dataset.reduceMotion = 'true'
+    await act(async () => {})
+    expect(done).toHaveBeenCalledOnce()
+  } finally {
+    await act(async () => shell.dispose())
+    slot.remove()
+    delete document.documentElement.dataset.reduceMotion
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }

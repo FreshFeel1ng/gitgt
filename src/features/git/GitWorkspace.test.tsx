@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { GitWorkspace } from './GitWorkspace'
+import { currentMascotProject } from '../ai/mascot-project'
 import { GitHistoryDialogs } from './components/GitHistoryDialogs'
 import { api } from './lib/ipc'
 import { useGit } from './store/git'
@@ -666,4 +667,31 @@ it('queues an explicit refresh requested while an earlier refresh is pending', a
   expect(refresh).toHaveBeenCalledTimes(initialCalls + 2)
   await act(async () => vi.advanceTimersByTimeAsync(500))
   expect(useTabs.getState().diffEpoch[root]).toBe(epoch + 1)
+})
+
+it('runs a single Fetch after the queued companion refresh and skips stale projects', async () => {
+  vi.useFakeTimers()
+  const fetch = vi.spyOn(useGit.getState(), 'fetch').mockResolvedValue(undefined)
+  await act(async () =>
+    renderer.render(
+      <GitWorkspace root={root} name="Demo" onWorktree={() => {}} onSettings={() => {}} />,
+    ),
+  )
+  const refresh = vi.mocked(useGit.getState().refresh)
+  const initialCalls = refresh.mock.calls.length
+  const button = host.querySelector<HTMLButtonElement>('[data-git-action="refresh"]')!
+  await act(async () => {
+    button.click()
+    currentMascotProject()!.refreshAndFetch()
+    currentMascotProject()!.refreshAndFetch()
+  })
+  await act(async () => vi.advanceTimersByTimeAsync(500))
+  expect(refresh).toHaveBeenCalledTimes(initialCalls + 2)
+  expect(fetch).not.toHaveBeenCalled()
+  await act(async () => vi.advanceTimersByTimeAsync(500))
+  expect(fetch.mock.calls).toEqual([[root]])
+  await act(async () => currentMascotProject()!.refreshAndFetch())
+  await act(async () => renderer.render(null))
+  await act(async () => vi.advanceTimersByTimeAsync(600))
+  expect(fetch).toHaveBeenCalledOnce()
 })

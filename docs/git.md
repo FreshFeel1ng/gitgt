@@ -6,6 +6,10 @@ generation. These entry points reuse the Git domain's existing scope selection, 
 state, native validation, write serialization, confirmation and refresh behavior. The AI specification
 defines the request scope, draft validity, result routing and fallback rules.
 
+Double-clicking MeiMei in a repository starts an explicit refresh followed by Fetch, independently
+of AI availability. Repeated gestures share the running operation. The workspace rechecks the
+active repository before Fetch, so leaving the project during refresh cannot initiate a stale Fetch.
+
 ## Optional review and workflow tools
 
 File context menus open a dedicated file history that follows renames and previews each commit using

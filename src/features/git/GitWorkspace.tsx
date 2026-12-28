@@ -38,6 +38,7 @@ import {
   type GitActions,
   type GitCleanupKind,
 } from './lib/ipc'
+import { useWorkspace } from './store/workspace'
 import { useGit, branchMutation } from './store/git'
 import { useTaskStore } from './store/tasks'
 import { useUi } from './store/ui'
@@ -810,7 +811,7 @@ export function GitWorkspace({
   }, [root])
   const [refreshing, setRefreshing] = useState(false)
   const refreshQueued = useRef(false)
-  const refreshRunning = useRef(false),
+  const refreshRunning = useRef<Promise<void> | null>(null),
     mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -821,28 +822,47 @@ export function GitWorkspace({
   const refreshNow = useCallback(async () => {
     if (refreshRunning.current) {
       refreshQueued.current = true
-      return
+      return refreshRunning.current
     }
-    refreshRunning.current = true
     setRefreshing(true)
-    do {
-      refreshQueued.current = false
-      await Promise.allSettled([
-        useGit.getState().refresh(root, true),
-        useGit.getState().loadBranches(root, true),
-        new Promise((resolve) => setTimeout(resolve, 500)),
-      ])
-    } while (refreshQueued.current && mounted.current)
-    refreshRunning.current = false
-    if (mounted.current) {
-      // Porcelain can stay M/U after an external edit; an explicit refresh must reread its preview.
-      useTabs.getState().bump(root)
-      setRefreshing(false)
+    const pending = (async () => {
+      do {
+        refreshQueued.current = false
+        await Promise.allSettled([
+          useGit.getState().refresh(root, true),
+          useGit.getState().loadBranches(root, true),
+          new Promise((resolve) => setTimeout(resolve, 500)),
+        ])
+      } while (refreshQueued.current && mounted.current)
+      if (mounted.current) {
+        // Porcelain can stay M/U after an external edit; an explicit refresh must reread its preview.
+        useTabs.getState().bump(root)
+        setRefreshing(false)
+      }
+    })()
+    refreshRunning.current = pending
+    try {
+      await pending
+    } finally {
+      refreshRunning.current = null
     }
   }, [root])
+  const fetchingFromMascot = useRef(false)
   const refreshAndFetch = useCallback(async () => {
-    await refreshNow()
-    await useGit.getState().fetch(root)
+    if (!mounted.current || fetchingFromMascot.current) return
+    fetchingFromMascot.current = true
+    try {
+      await refreshNow()
+      const git = useGit.getState()
+      if (
+        mounted.current &&
+        useWorkspace.getState().activeRootId === root &&
+        git.statuses[root]?.isRepo
+      )
+        await git.fetch(root)
+    } finally {
+      fetchingFromMascot.current = false
+    }
   }, [refreshNow, root])
   useEffect(
     () =>

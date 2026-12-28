@@ -1,5 +1,7 @@
 # Unreleased
 
+- Double-click MeiMei to change expression, refresh and fetch with AI on or off. Smooth interrupted hops, entrances and exits.
+
 - Rename AI results and suggestions to AI check. Compare only committed branch differences and report identical content locally.
 
 - Isolate worktree history operations and release cancelled AI tasks, including stops between preflight and execution. Resume interrupted commit drafts after chat and reuse valid suggestions.

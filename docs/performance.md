@@ -84,7 +84,10 @@ Resize observers retain only the latest measurement for each observed target and
 observer on the next animation frame. Disconnecting cancels pending work. Initial placement stays
 synchronous. The history header uses delivered border-box widths, including fractional values,
 without measuring cells again during resize. Lists, diff panes, popups and MeiMei use the same
-scheduling rule.
+scheduling rule. MeiMei uses a single Web Animation for footer travel. Hop keyframes are computed
+once per movement. Interruptions sample the current transform and opacity once before replacing
+the animation. Pointer presses hold a moving target during click recognition. No per-frame React
+state updates or layout reads are needed for footer travel.
 
 ## History graph drawing
 

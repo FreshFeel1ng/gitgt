@@ -39,26 +39,102 @@ export function playAiFrameSweep() {
 }
 
 export function mascotHop(from: number, to: number, entrance: boolean) {
-  const point = (
-    progress: number,
-    y: number,
-    angle: number,
-    scale: string,
-    offset: number,
-  ): { transform: string; offset: number; opacity?: number } => ({
-    transform: `translate(${from + (to - from) * progress}px, ${y}px) rotate(${angle}deg) scale(${scale})`,
-    offset,
-  })
+  const frames: Keyframe[] = []
   const direction = Math.sign(to - from)
-  return [
-    { ...point(0, -2, -direction * 12, '0.72', 0), opacity: entrance ? 0 : 1 },
-    { ...point(0.21, -25, direction * 11, '1.2', 0.18), opacity: 1 },
-    point(0.39, 2, -direction * 8, '0.88, 0.74', 0.36),
-    point(0.62, -17, direction * 8, '1.13', 0.56),
-    point(0.8, 1, -direction * 5, '0.94, 0.84', 0.73),
-    point(0.98, -7, direction * 4, '1.09', 0.91),
-    point(1, 0, 0, '1', 1),
-  ]
+  const heights = [25, 17, 7]
+  const stops = [0, 0.39, 0.8, 1]
+  // Sample the arcs once. Web Animations interpolates transform and opacity on the compositor.
+  for (const [index, height] of heights.entries()) {
+    for (let step = 0; step < 8; step++) {
+      const time = step / 8
+      const progress = stops[index] + (stops[index + 1] - stops[index]) * time
+      const arc = 4 * time * (1 - time)
+      const squash = index === 0 ? 0 : (1 - arc) * (1 - time) * 0.16
+      const scale = 1 + arc * (height / 140)
+      const angle = direction * (time - 0.5) * arc * height
+      frames.push({
+        offset: progress,
+        transform: `translate(${from + (to - from) * progress}px, ${-height * arc}px) rotate(${angle}deg) scale(${scale + squash}, ${scale - squash})`,
+        opacity: entrance && index === 0 ? Math.min(1, time * 3) : 1,
+      })
+    }
+  }
+  frames.push({ transform: `translate(${to}px, 0px) rotate(0deg) scale(1)`, offset: 1 })
+  return frames
+}
+
+export function mascotBounds(slot: HTMLElement) {
+  const left = slot.offsetLeft + (slot.offsetParent?.getBoundingClientRect().left ?? 0)
+  const obstacles = slot
+    .closest('.statusbar')
+    ?.querySelectorAll('.statusbar-right, [data-install-update]:not([hidden])')
+  const right = Math.min(
+    window.innerWidth,
+    ...Array.from(obstacles ?? [], (node) => node.getBoundingClientRect().left),
+  )
+  const room = Math.max(0, right - left - slot.offsetWidth - 12)
+  const center = Math.min(room, Math.max(0, window.innerWidth / 2 - left - slot.offsetWidth / 2))
+  return { left, room, center }
+}
+
+// Both the React view and the shell use this slot. A replacement must sample
+// the visible pose before canceling the preceding animation.
+const travel = new WeakMap<HTMLElement, Animation>()
+export function mascotTravel(slot: HTMLElement) {
+  return travel.get(slot)
+}
+
+export function stopMascotTravel(slot: HTMLElement) {
+  travel.get(slot)?.cancel()
+  travel.delete(slot)
+}
+
+export function playMascotTravel(
+  slot: HTMLElement,
+  from: number,
+  to: number,
+  mode: 'enter' | 'replay' | 'walk' | 'leave' | 'return',
+) {
+  const prior = travel.get(slot)
+  const pose = getComputedStyle(slot)
+  const start = {
+    transform: pose.transform || 'none',
+    opacity: Number(pose.opacity || 1),
+    offset: 0,
+  }
+  stopMascotTravel(slot)
+  if (!slot.animate || motionReduced()) return
+  const frames =
+    mode === 'return'
+      ? [start, { transform: slot.style.transform || 'none', opacity: 1, offset: 1 }]
+      : mascotHop(from, to, mode === 'enter' || mode === 'leave')
+  let duration = mode === 'walk' ? 1250 : 1550
+  if (mode === 'leave') {
+    frames.reverse()
+    for (const frame of frames) frame.offset = 1 - frame.offset!
+    frames[0] = start
+  } else if (mode === 'replay') {
+    for (const frame of frames) frame.offset = 0.22 + frame.offset! * 0.78
+    frames.unshift(start)
+    duration = 1980
+  } else if (mode === 'return') {
+    duration = 360
+  } else if (prior && mode === 'walk') {
+    frames[0] = start
+  }
+  const animation = slot.animate(frames, {
+    duration,
+    easing: 'linear',
+    fill: mode === 'leave' ? 'forwards' : 'none',
+  })
+  travel.set(slot, animation)
+  void animation.finished?.then(
+    () => {
+      if (travel.get(slot) === animation && mode !== 'leave') travel.delete(slot)
+    },
+    () => {},
+  )
+  return animation
 }
 
 export function playMascotPoke(reverse: boolean, done: () => void) {

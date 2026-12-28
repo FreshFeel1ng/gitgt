@@ -43,7 +43,7 @@ type Props = {
   state: CharacterMarkProps['state']
   compact: boolean
   paused: boolean
-  arrived: () => void
+  arrived: (nextLook: (look: number, step: number) => number) => void
 }
 
 type Theme = Awaited<ReturnType<typeof loadTheme>>
@@ -57,6 +57,22 @@ export function selectCast<T>(look: number, seasonal: readonly T[], regular: rea
     ? Math.floor(look / 3) * (festive ? 2 : 1) + (festive ? look % 3 : 0)
     : look
   return { preset: pool[index % pool.length], festive }
+}
+
+export function nextLook<T>(
+  look: number,
+  step: number,
+  seasonal: readonly T[],
+  regular: readonly T[],
+) {
+  const previous = selectCast(look, seasonal, regular)
+  const candidate = selectCast(look + step, seasonal, regular)
+  if (candidate.festive !== previous.festive || candidate.preset !== previous.preset)
+    return look + step
+  // A small holiday cast can wrap around even with a non-zero step.
+  return (
+    look + step + (candidate.festive && seasonal.length === 1 && (look + step) % 3 === 0 ? 2 : 1)
+  )
 }
 
 export default function MascotCharacter({ look, state, compact, paused, arrived }: Props) {
@@ -99,7 +115,10 @@ export default function MascotCharacter({ look, state, compact, paused, arrived 
       alive = false
     }
   }, [compact])
-  useEffect(() => arrived(), [arrived])
+  useEffect(
+    () => arrived((current, step) => nextLook(current, step, theme?.cast ?? [], CAST_IDS)),
+    [arrived, theme],
+  )
   const { preset, festive } = selectCast(appearanceState.look, theme?.cast ?? [], CAST_IDS)
   const seasonal = festive && theme ? themeLook(theme, preset) : undefined
   const member = castMember(preset)

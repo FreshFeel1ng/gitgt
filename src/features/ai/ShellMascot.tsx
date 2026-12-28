@@ -10,7 +10,13 @@ import type { Locale } from '../../shared/locale'
 import { AiMascot, useMotionReduced, type AiMascotState } from './AiMascot'
 import { useAiBusy } from './entry'
 import { currentMascotProject, MASCOT_PROJECT_EVENT } from './mascot-project'
-import { playAiFrameSweep, mascotHop, motionReduced } from './motion'
+import {
+  playAiFrameSweep,
+  mascotBounds,
+  motionReduced,
+  playMascotTravel,
+  stopMascotTravel,
+} from './motion'
 import './ai.css'
 
 type Props = {
@@ -108,11 +114,10 @@ function ShellMascot({ locale, root, update }: Props) {
   const showUpdate = foreground && !aiBusy && (updating || updateNotice)
   const updateCaption = showUpdate ? updateMessage(locale, update) : undefined
   const updatePose = update.state === 'error' ? 'error' : updating ? 'working' : 'celebrate'
-  const feedback = !aiBusy && pose === 'click' ? 'click' : state
   const hint = foreground && !aiBusy && notice?.mascot ? notice.message : undefined
   const speech = useMascotSpeech(
     locale,
-    feedback,
+    state,
     foreground && !showUpdate && !hint,
     reduced,
     clickId,
@@ -123,14 +128,17 @@ function ShellMascot({ locale, root, update }: Props) {
       gesture={speech?.gesture}
       clickId={clickId}
       projectRoot={root}
-      state={showUpdate ? updatePose : feedback}
+      state={showUpdate ? updatePose : state}
       locale={locale}
       activeMotion
+      foreground={foreground}
+      reduced={reduced}
       onActivate={() => {
         setClickId((value) => value + 1)
         react('click')
-        if (project?.available && currentMascotProject() === project) {
-          window.dispatchEvent(new CustomEvent('gitgt:mascot-toggle', { detail: project.root }))
+        const current = currentMascotProject()
+        if (current?.available && current.root === root) {
+          window.dispatchEvent(new CustomEvent('gitgt:mascot-toggle', { detail: current.root }))
         }
       }}
       onLongPress={() => {
@@ -138,8 +146,8 @@ function ShellMascot({ locale, root, update }: Props) {
         playAiFrameSweep()
       }}
       onDoubleClick={() => {
-        if (project && !project.available && currentMascotProject() === project)
-          project.refreshAndFetch()
+        const current = currentMascotProject()
+        if (current && current.root === root) current.refreshAndFetch()
       }}
     />
   )
@@ -150,8 +158,10 @@ export function mountShellMascot(slot: HTMLElement) {
   let exit: Animation | undefined
   return {
     render: (props: Props) => {
-      exit?.cancel()
-      exit = undefined
+      if (exit) {
+        playMascotTravel(slot, 0, 0, 'return')
+        exit = undefined
+      }
       slot.removeAttribute('data-exiting')
       slot.inert = false
       root.render(<ShellMascot {...props} />)
@@ -161,17 +171,10 @@ export function mountShellMascot(slot: HTMLElement) {
       if (motionReduced() || !isWindowForeground() || !slot.animate) return done()
       slot.setAttribute('data-exiting', '')
       slot.inert = true
-      const box = slot.getBoundingClientRect()
-      const current =
-        box.left - slot.offsetLeft - (slot.offsetParent?.getBoundingClientRect().left ?? 0)
-      const center = current + window.innerWidth / 2 - box.left - box.width / 2
-      for (const animation of slot.getAnimations?.() ?? []) animation.cancel()
-      exit = slot.animate(mascotHop(center, current, true), {
-        duration: 1550,
-        direction: 'reverse',
-        easing: 'linear',
-        fill: 'forwards',
-      })
+      const { left, center } = mascotBounds(slot)
+      const current = slot.getBoundingClientRect().left - left
+      exit = playMascotTravel(slot, center, current, 'leave')
+      if (!exit) return done()
       const leaving = exit
       void leaving.finished.then(
         () => {
@@ -181,7 +184,8 @@ export function mountShellMascot(slot: HTMLElement) {
       )
     },
     dispose: () => {
-      exit?.cancel()
+      exit = undefined
+      stopMascotTravel(slot)
       root.unmount()
     },
   }
