@@ -10,7 +10,7 @@ import { currentLocale } from '../i18n'
 import { Icon } from './Icon'
 import { FileIcon, fileStatusClass, isConflictFileStatus } from './FileIcon'
 import { selectListedRows } from '../lib/gitLineSelection'
-import { useAiAvailable, aiLabel, attachAi, reviewAi, resultSummaryAi } from '../../ai/entry'
+import { useAiAvailable, aiLabel, attachAi, reviewAi, checkAi } from '../../ai/entry'
 
 export function GitGraphFiles({
   files,
@@ -189,10 +189,10 @@ export function GitGraphFiles({
                     onClick: () => reviewAi(root, scope, aiLabel(locale, 'AI 总结')),
                   },
                   {
-                    label: aiLabel(locale, 'AI 结果与建议'),
+                    label: aiLabel(locale, 'AI 检查'),
                     tone: 'ai' as const,
                     icon: 'sparkle' as const,
-                    onClick: () => resultSummaryAi(root, scope, aiLabel(locale, 'AI 结果与建议')),
+                    onClick: () => checkAi(root, scope, aiLabel(locale, 'AI 检查')),
                   },
                   {
                     label: aiLabel(locale, '加入会话'),

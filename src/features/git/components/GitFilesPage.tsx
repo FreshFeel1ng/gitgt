@@ -31,7 +31,7 @@ import {
   explainAiExcerpt,
   recordAiBehavior,
   reviewAi,
-  resultSummaryAi,
+  checkAi,
   takeAiLocation,
   useAiRunning,
   useAiAvailable,
@@ -662,10 +662,10 @@ export function GitFilesPage({ root }: { root: string }) {
                 onClick: () => reviewAi(root, selectedAiScope!, aiT('AI 总结')),
               },
               {
-                label: aiT('AI 结果与建议'),
+                label: aiT('AI 检查'),
                 tone: 'ai' as const,
                 icon: 'sparkle' as const,
-                onClick: () => resultSummaryAi(root, selectedAiScope!, aiT('AI 结果与建议')),
+                onClick: () => checkAi(root, selectedAiScope!, aiT('AI 检查')),
               },
               {
                 label: aiT('加入会话'),

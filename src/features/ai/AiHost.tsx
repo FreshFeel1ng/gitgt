@@ -288,7 +288,8 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
     try {
       await flushAiBehaviors(root)
       if (!alive.current || taskId.current !== id) return
-      const carryHistory = task.carryHistory ?? (manual || task.scope.kind === 'action')
+      const carryHistory =
+        task.carryHistory ?? ((manual && !reviewing) || task.scope.kind === 'action')
       const promptType =
         task.scope.kind === 'conflict' ? 'conflict' : manual && !reviewing ? 'chat' : 'review'
       const riskReview = reviewing && task.review === 'risk'
@@ -308,6 +309,16 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         .join('\n')
       const context = await aiApi.context(root, task.scope, id, false, carryHistory)
       if (!alive.current || taskId.current !== id) return
+      if (task.review === 'compare' && context.branchMatch) {
+        const resultText = t(
+          context.branchMatch === 'commit' ? '两分支指向同一提交' : '两分支提交不同但内容一致',
+        )
+        setStream(resultText)
+        setLastReview({ ...task, resultText })
+        void aiApi.cancel(id).catch(() => {})
+        completed = true
+        return true
+      }
       let full = true
       const estimate =
         context.estimatedTokens +
@@ -1659,7 +1670,7 @@ function AiUserMessageContent({ text }: { text: string }) {
   const match =
     text.match(/^【((?:AI|提交前风险检查)[^】]*)】\n?([\s\S]*)$/) ??
     text.match(
-      /^((?:AI\s+(?:总结|结果与建议|处理|修复错误|分支对比|创建 Actions)|提交前风险检查))\n?([\s\S]*)$/,
+      /^((?:AI\s+(?:总结|检查|结果与建议|处理|修复错误|分支对比|创建 Actions)|提交前风险检查))\n?([\s\S]*)$/,
     )
   return (
     <>

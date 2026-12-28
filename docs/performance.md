@@ -24,6 +24,11 @@ startup, active tasks, project switches, cancellation and post-close resource us
 including Agent children in process-tree observations. Catalog discovery uses bounded metadata responses, finite timeouts, in-flight deduplication and a five-minute cache. AI preflight returns fingerprint and size metadata; the native snapshot stays native until a model request. Current product budget limits remain in
 `app.config.json`.
 
+Standalone branch comparison resolves both commit IDs and checks changed names before reading
+patches. Identical tips or trees return a local result without starting an Agent. Other comparisons
+include a one-line context diff and up to 24 recent unique commit subjects. The working tree and
+unrelated history stay out of this request.
+
 AI multiselection reads the shared Git status once and captures bounded diff text while hashing the
 complete diff stream with a fixed 8 KiB buffer. Stable native chat sessions reuse identical project
 snapshots; fresh task requests omit unrelated conversation history. Recovery and compacted context

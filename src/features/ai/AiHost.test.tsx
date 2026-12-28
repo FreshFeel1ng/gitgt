@@ -13,7 +13,7 @@ import {
   aiLabel,
   reviewAi,
   explainAiExcerpt,
-  resultSummaryAi,
+  checkAi,
 } from './entry'
 
 it('preserves the latest dialog intent across repeated dismissals and ignores callbacks from the old view', async () => {
@@ -206,13 +206,18 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     )
     const compare = vi.mocked(aiApi.run).mock.calls[4][0].prompt
     expect(compare).toContain('refs/heads/main')
+    expect(compare).toContain('跳过共同内容和无关历史')
     expect(compare).not.toContain('Score:')
     expect(compare).not.toContain('RiskLevel:')
     await act(async () => finish())
-    await act(async () => resultSummaryAi(root, { kind: 'changes' }, 'Results'))
+    await act(async () =>
+      checkAi(root, { kind: 'changes' }, aiLabel(useSettings.getState().locale, 'AI 检查')),
+    )
     const result = vi.mocked(aiApi.run).mock.calls[5][0]
     expect(result.carryHistory).toBe(true)
     expect(result.prompt).toContain('实际行为记录')
+    expect(result.prompt).toContain('检查工作区全部变更是否存在实际问题或遗漏')
+    expect(result.prompt).not.toContain('工作结果总结')
     expect(result.prompt).not.toContain('RiskLevel:')
     await act(async () => finish())
     await act(async () =>
@@ -255,6 +260,28 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
           (button) => button.textContent === aiLabel(useSettings.getState().locale, '采用建议'),
         ),
       ).toBe(true)
+    }
+    const calls = vi.mocked(aiApi.run).mock.calls.length
+    const cancel = vi.spyOn(aiApi, 'cancel').mockResolvedValue(undefined)
+    for (const match of ['commit', 'tree'] as const) {
+      vi.mocked(aiApi.context).mockResolvedValueOnce({
+        fingerprint: match,
+        estimatedTokens: 10,
+        large: false,
+        truncated: false,
+        branchMatch: match,
+      })
+      await act(async () =>
+        reviewAi(root, { kind: 'branch', revision: 'refs/heads/same' }, 'Compare', 'compare'),
+      )
+      expect(vi.mocked(aiApi.run)).toHaveBeenCalledTimes(calls)
+      expect(cancel).toHaveBeenLastCalledWith(vi.mocked(aiApi.context).mock.calls.at(-1)![2])
+      expect(content()).toBe(
+        aiLabel(
+          useSettings.getState().locale,
+          match === 'commit' ? '两分支指向同一提交' : '两分支提交不同但内容一致',
+        ),
+      )
     }
   } finally {
     await act(async () => renderer.unmount())

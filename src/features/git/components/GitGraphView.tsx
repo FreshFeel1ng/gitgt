@@ -83,7 +83,7 @@ import {
   attachAi,
   explainAiExcerpt,
   reviewAi,
-  resultSummaryAi,
+  checkAi,
 } from '../../ai/entry'
 import { GitRepositoryDialog } from './GitRepositoryDialog'
 import { GitTagsDialog } from './GitTagsDialog'
@@ -2085,11 +2085,10 @@ export function GitGraphView({
             onClick: () => reviewAi(root, aiScope, aiSummary),
           },
           {
-            label: aiLabel(currentLocale(), 'AI 结果与建议'),
+            label: aiLabel(currentLocale(), 'AI 检查'),
             tone: 'ai',
             icon: 'sparkle',
-            onClick: () =>
-              resultSummaryAi(root, aiScope, aiLabel(currentLocale(), 'AI 结果与建议')),
+            onClick: () => checkAi(root, aiScope, aiLabel(currentLocale(), 'AI 检查')),
           },
           {
             label: aiLabel(currentLocale(), '加入会话'),

@@ -37,6 +37,7 @@ export type AiScope = {
 export type AiContext = {
   fingerprint: string
   draftFingerprint?: string
+  branchMatch?: 'commit' | 'tree'
   estimatedTokens: number
   carryTokens?: number
   large: boolean

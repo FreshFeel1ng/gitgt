@@ -11,6 +11,13 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI branch comparison and check labels
+
+Native fixtures covered identical commits, different commits with identical trees, a one-line
+change beside a large shared file, pure renames, staged edits and excluded sensitive files.
+Frontend tests checked the AI check prompt and that identical branch content bypasses Agent
+execution. These tests use isolated repositories and mocked frontend IPC.
+
 ## AI worktree isolation and cancellation
 
 On macOS, focused frontend tests used mocked IPC to exercise two concurrent worktrees, stop

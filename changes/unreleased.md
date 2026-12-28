@@ -1,5 +1,7 @@
 # Unreleased
 
+- Rename AI results and suggestions to AI check. Compare only committed branch differences and report identical content locally.
+
 - Isolate worktree history operations and release cancelled AI tasks, including stops between preflight and execution. Resume interrupted commit drafts after chat and reuse valid suggestions.
 
 - Scale pre-commit review and conflict checks to the impact of changes. Keep low-risk conclusions brief and reserve detailed checks for material risks.

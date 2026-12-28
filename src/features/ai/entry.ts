@@ -20,7 +20,7 @@ export type AiTask = {
   canApply?: (reply: AiReply) => boolean
   conversation?: boolean
   carryHistory?: boolean
-  review?: 'risk' | 'compare' | 'result' | 'excerpt'
+  review?: 'risk' | 'compare' | 'check' | 'excerpt'
 }
 const pendingBehaviors = new Map<string, Promise<void>>()
 /** Only observed UI/write outcomes are recorded. Git operations never wait for AI persistence. */
@@ -183,7 +183,7 @@ export function reviewAi(root: string, scope: AiScope, label: string, review?: '
     review === 'risk'
       ? `检查${target}的提交风险。只关注暂存差异引入的问题，或因此新增的触发路径。先判断实际影响，按需核对代码逻辑、语法、类型、导入导出和功能回归。只列有依据的问题，给出位置、触发条件、影响和最小修复建议。存在实质风险或关键证据缺失时请用户确认。`
       : review === 'compare'
-        ? `对比当前分支与 ${target}，概括两侧独有提交和最终差异，只提示有依据的合并风险。同一文件被修改不代表存在冲突。`
+        ? `对比当前分支与 ${target}，只说明两端实际差异及其影响。按功能合并重复变化，跳过共同内容和无关历史。独有提交只作背景，优先报告有依据的合并风险。差异很小时用一句话说明。`
         : `总结${target}，说明改动目的、主要变化和实际影响，合并重复改动。以差异为准，必要时引用文件或提交。`
   openAi(root, { label, scope, review, prompt: `${prompt}只读分析，不执行修改。` })
 }
@@ -198,13 +198,13 @@ export function explainAiExcerpt(root: string, scope: AiScope, label: string, se
   })
 }
 
-export function resultSummaryAi(root: string, scope: AiScope, label: string) {
+export function checkAi(root: string, scope: AiScope, label: string) {
   const target = reviewTarget(scope)
   openAi(root, {
     label,
     scope,
-    review: 'result',
+    review: 'check',
     carryHistory: true,
-    prompt: `对${target}做一份 AI 工作结果总结。根据 GitGT 实际行为记录区分已采纳、仅建议、执行失败和待确认的事项，核对当前差异。草稿回填不代表保存、运行或提交。缺少记录时说明无法确认，不推断改动作者。只列有依据的风险、建议和后续待办。只读分析，不执行修改。`,
+    prompt: `检查${target}是否存在实际问题或遗漏。结合当前差异和 GitGT 实际行为记录，核对已采纳的修改、失败的操作及仍待确认的事项。只列有依据的问题及建议，没有问题时简短说明。草稿回填不代表保存、运行或提交，缺少记录时不推断改动作者。只读分析，不执行修改。`,
   })
 }

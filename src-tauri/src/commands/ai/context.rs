@@ -40,6 +40,8 @@ pub struct Context {
     pub fingerprint: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub draft_fingerprint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch_match: Option<BranchMatch>,
     pub estimated_tokens: usize,
     pub carry_tokens: usize,
     pub large: bool,
@@ -47,6 +49,13 @@ pub struct Context {
     // Redaction is independent of request size and must not trigger the large-request dialog.
     pub omitted: bool,
     pub cacheable: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchMatch {
+    Commit,
+    Tree,
 }
 
 fn git_text(
@@ -193,6 +202,9 @@ pub fn collect(
     scope: &Scope,
     cancel: Option<&AtomicBool>,
 ) -> AppResult<Context> {
+    if scope.kind == "branch" && scope.items.is_empty() {
+        return branch_context(root, scope, cancel);
+    }
     let status = git::read_status_cancel(root, cancel)?;
     if !status.is_repo || status.error.is_some() {
         return Err(AppError::new("Repository status is unavailable."));
@@ -346,6 +358,130 @@ fn draft_fingerprint(
     Ok(Some(format!("{:x}", digest.finalize())))
 }
 
+fn validate_path(root: &Path, path: &str) -> AppResult<()> {
+    if path.is_empty()
+        || path.len() > 4096
+        || path.chars().any(char::is_control)
+        || path
+            .split(['/', '\\'])
+            .any(|segment| segment.eq_ignore_ascii_case(".git"))
+    {
+        return Err(AppError::c("git.invalidQuery"));
+    }
+    let target = state::resolve_in_root(root, path)?;
+    state::assert_inside(root, &target)?;
+    Ok(())
+}
+
+// Enumerate names before requesting patch text, so sensitive paths never enter the prompt.
+fn changed_paths(
+    root: &str,
+    args: &[String],
+    cancel: Option<&AtomicBool>,
+) -> AppResult<(Vec<String>, bool)> {
+    let mut list = args.to_vec();
+    list.insert(list.len() - 1, "--name-only".into());
+    list.insert(list.len() - 1, "-z".into());
+    let refs: Vec<_> = list.iter().map(String::as_str).collect();
+    let names = git_text(root, &refs, 32 * 1024, cancel)?;
+    let complete = names.rsplit_once('\0').map_or("", |(complete, _)| complete);
+    let selected: Vec<_> = complete
+        .split('\0')
+        .filter(|name| !name.is_empty() && !sensitive_path(name))
+        .take(PATH_LIMIT)
+        .map(str::to_owned)
+        .collect();
+    let incomplete =
+        names.len() >= 32 * 1024 || names.split_terminator('\0').count() > selected.len();
+    Ok((selected, incomplete))
+}
+
+fn branch_context(root: &Path, scope: &Scope, cancel: Option<&AtomicBool>) -> AppResult<Context> {
+    let root_text = root.to_string_lossy();
+    let left = ref_sha(&root_text, "HEAD", cancel)?;
+    let right = ref_sha(&root_text, &scope.revision, cancel)?;
+    let mut summary = format!("Current: {left}\nTarget: {right}\n");
+    if left == right {
+        let mut context = finish(summary, String::new(), false)?;
+        context.branch_match = Some(BranchMatch::Commit);
+        return Ok(context);
+    }
+
+    // Pin both endpoints. No index, working-tree contents or unrelated project history.
+    let mut args = vec![
+        "--literal-pathspecs".into(),
+        "diff".into(),
+        "--no-ext-diff".into(),
+        "--no-textconv".into(),
+        "--no-color".into(),
+        "--no-renames".into(),
+        "--ignore-submodules=none".into(),
+        "--unified=1".into(),
+        left.clone(),
+        right.clone(),
+        "--".into(),
+    ];
+    let (paths, incomplete) = if scope.paths.is_empty() {
+        changed_paths(&root_text, &args, cancel)?
+    } else {
+        let mut selected = Vec::new();
+        for path in scope.paths.iter().take(PATH_LIMIT) {
+            validate_path(root, path)?;
+            if !sensitive_path(path) {
+                selected.push(path.clone());
+            }
+        }
+        let incomplete = selected.len() != scope.paths.len();
+        (selected, incomplete)
+    };
+    let mut truncated = incomplete;
+    if paths.is_empty() && !truncated {
+        let mut context = finish(summary, String::new(), false)?;
+        if scope.paths.is_empty() {
+            context.branch_match = Some(BranchMatch::Tree);
+        }
+        return Ok(context);
+    }
+    let log = git_text(
+        &root_text,
+        &[
+            "log",
+            "--left-right",
+            "--no-color",
+            "--no-decorate",
+            "--oneline",
+            "-n",
+            "24",
+            &format!("{left}...{right}"),
+        ],
+        8 * 1024,
+        cancel,
+    )?;
+    truncated |= add_text(
+        &mut summary,
+        &format!(
+            "Recent unique commits (up to 24, < current, > target):\n{}",
+            super::redact(&log)
+        ),
+        SUMMARY_LIMIT,
+    );
+    let mut full = String::new();
+    let mut omitted = false;
+    if !paths.is_empty() {
+        // Pure renames of eligible paths need only the rename metadata.
+        args.insert(args.len() - 1, "--find-renames=100%".into());
+        args.extend(paths);
+        let (diff, _, clipped) = diff_snapshot(&root_text, &args, cancel)?;
+        let (text, hidden) = super::redact_evidence(&diff);
+        full = text;
+        truncated |= clipped;
+        omitted = hidden;
+    }
+    let mut context = finish(summary, full, truncated)?;
+    context.omitted = omitted;
+    Ok(context)
+}
+
 fn project_header(root: &Path, status: &git::GitStatus) -> String {
     format!("Project: {}\nPlatform: {}\nBranch: {}\nHEAD: {}\nAhead: {}; behind: {}\nOperation: {}\nStaged: {}; unstaged: {}; untracked: {}; conflicts: {}\n",
         root.display(), std::env::consts::OS, status.branch, status.head, status.ahead, status.behind,
@@ -361,6 +497,9 @@ fn collect_single(
     include_project: bool,
     cancel: Option<&AtomicBool>,
 ) -> AppResult<Context> {
+    if scope.kind == "branch" {
+        return branch_context(root, scope, cancel);
+    }
     let root_text = root.to_string_lossy();
     let mut summary = if include_project {
         project_header(root, status)
@@ -393,7 +532,7 @@ fn collect_single(
                 .collect(),
         ),
         "chat" | "error" | "action" => Some(Vec::new()),
-        "commit" | "branch" => None,
+        "commit" => None,
         _ => return Err(AppError::c("git.invalidQuery")),
     };
     if let Some(allowed) = &allowed_paths {
@@ -409,17 +548,7 @@ fn collect_single(
     let mut identity = Sha256::new();
     paths.truncate(PATH_LIMIT);
     for path in &paths {
-        if path.is_empty()
-            || path.len() > 4096
-            || path.chars().any(char::is_control)
-            || path
-                .split(['/', '\\'])
-                .any(|segment| segment.eq_ignore_ascii_case(".git"))
-        {
-            return Err(AppError::c("git.invalidQuery"));
-        }
-        let target = state::resolve_in_root(root, path)?;
-        state::assert_inside(root, &target)?;
+        validate_path(root, path)?;
         truncated |= add_text(&mut summary, &format!("{path}\n"), SUMMARY_LIMIT);
     }
     let mut patch_args = vec![
@@ -465,33 +594,11 @@ fn collect_single(
                 ];
             }
         }
-        "branch" => {
-            let sha = ref_sha(&root_text, &scope.revision, cancel)?;
-            patch_args.extend(["HEAD".into(), sha.clone()]);
-            let log = git_text(
-                &root_text,
-                &[
-                    "log",
-                    "--left-right",
-                    "--oneline",
-                    "-n",
-                    "100",
-                    &format!("HEAD...{sha}"),
-                ],
-                SUMMARY_LIMIT,
-                cancel,
-            )?;
-            truncated |= add_text(
-                &mut summary,
-                &format!("\nUnique commits (up to 100, < HEAD, > {sha}):\n{log}"),
-                SUMMARY_LIMIT,
-            );
-        }
         _ => {}
     }
     let has_diff = matches!(
         scope.kind.as_str(),
-        "staged" | "changes" | "conflict" | "commit" | "branch"
+        "staged" | "changes" | "conflict" | "commit"
     );
     let mut full = String::new();
     if has_diff {
@@ -520,22 +627,8 @@ fn collect_single(
         patch_args.extend(safe_paths.iter().cloned());
         // Exclude known credential files even in whole-branch/history scopes.
         if paths.is_empty() {
-            // Literal pathspecs are not suitable for exclusion magic. Enumerate changed paths first.
-            let mut list = patch_args.clone();
-            list.insert(list.len() - 1, "--name-only".into());
-            list.insert(list.len() - 1, "-z".into());
-            let refs: Vec<_> = list.iter().map(String::as_str).collect();
-            let names = git_text(&root_text, &refs, 32 * 1024, cancel)?;
-            let complete = names.rsplit_once('\0').map_or("", |(complete, _)| complete);
-            let selected: Vec<_> = complete
-                .split('\0')
-                .filter(|name| !name.is_empty())
-                .filter(|name| !sensitive_path(name))
-                .take(PATH_LIMIT)
-                .map(str::to_owned)
-                .collect();
-            truncated |=
-                names.len() >= 32 * 1024 || names.split_terminator('\0').count() > selected.len();
+            let (selected, incomplete) = changed_paths(&root_text, &patch_args, cancel)?;
+            truncated |= incomplete;
             cacheable &= !truncated;
             patch_args.extend(selected);
             if patch_args.last().is_some_and(|arg| arg == "--") {
@@ -753,6 +846,7 @@ fn finish(summary: String, full: String, truncated: bool) -> AppResult<Context> 
         full,
         fingerprint,
         draft_fingerprint: None,
+        branch_match: None,
         estimated_tokens,
         carry_tokens: 0,
         large: truncated || estimated_tokens > 24_000,
@@ -765,6 +859,99 @@ fn finish(summary: String, full: String, truncated: bool) -> AppResult<Context> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn branch_context_skips_identical_trees_and_only_captures_changes_between_pinned_tips() {
+        let repo = crate::commands::git_test_repo::TestRepo::new();
+        repo.write("shared.txt", &"common content\n".repeat(10_000));
+        repo.write("small.txt", "skip this\nnearby\nold\nafter\nskip that\n");
+        let base = repo.commit("shared history");
+        repo.git(&["branch", "feature"]);
+        let compare = || {
+            branch_context(
+                &repo.root,
+                &Scope {
+                    kind: "branch".into(),
+                    revision: "refs/heads/feature".into(),
+                    ..Scope::default()
+                },
+                None,
+            )
+            .unwrap()
+        };
+        let same = compare();
+        assert_eq!(same.branch_match, Some(BranchMatch::Commit));
+        assert!(same.full.is_empty());
+        repo.git(&["checkout", "-q", "feature"]);
+        repo.git(&["commit", "--allow-empty", "-qm", "empty"]);
+        repo.git(&["checkout", "-q", "main"]);
+        let equal_tree = compare();
+        assert_eq!(equal_tree.branch_match, Some(BranchMatch::Tree));
+        assert!(equal_tree.full.is_empty());
+        assert_ne!(same.fingerprint, equal_tree.fingerprint);
+        repo.git(&["checkout", "-q", "feature"]);
+        repo.write("small.txt", "skip this\nnearby\nnew\nafter\nskip that\n");
+        let right = repo.commit("feature only");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.write("small.txt", "private worktree change");
+        repo.git(&["add", "small.txt"]);
+        let diff = compare();
+        assert_eq!(diff.branch_match, None);
+        assert!(diff.summary.contains(&base) && diff.summary.contains(&right));
+        assert!(diff.summary.contains("feature only") && !diff.summary.contains("shared history"));
+        assert!(diff.full.contains("-old") && diff.full.contains("+new"));
+        for excluded in [
+            "common content",
+            "shared.txt",
+            "\n skip this",
+            "\n skip that",
+            "private worktree change",
+        ] {
+            assert!(
+                !diff.full.contains(excluded),
+                "Unexpected {excluded}: {}",
+                diff.full
+            );
+        }
+        assert!(!diff.large);
+        repo.git(&["reset", "--hard", "-q", "HEAD"]);
+        repo.git(&["checkout", "-q", "feature"]);
+        repo.git(&["mv", "shared.txt", "renamed.txt"]);
+        repo.commit("rename");
+        repo.git(&["checkout", "-q", "main"]);
+        let renamed = compare();
+        assert!(renamed.full.contains("rename from shared.txt"));
+        assert!(!renamed.full.contains("common content"));
+        assert_ne!(renamed.fingerprint, diff.fingerprint);
+    }
+
+    #[test]
+    fn branch_context_does_not_treat_hidden_changes_as_an_identical_tree() {
+        let repo = crate::commands::git_test_repo::TestRepo::new();
+        repo.write("file", "base");
+        repo.commit("base");
+        repo.git(&["branch", "source"]);
+        repo.write(".env", "private");
+        repo.commit("hidden");
+        let scope = Scope {
+            kind: "branch".into(),
+            revision: "refs/heads/source".into(),
+            ..Scope::default()
+        };
+        let diff = branch_context(&repo.root, &scope, None).unwrap();
+        assert_eq!(diff.branch_match, None);
+        assert!(diff.truncated || diff.omitted);
+        assert!(!diff.full.contains("private"));
+        assert!(branch_context(
+            &repo.root,
+            &Scope {
+                revision: "--invalid".into(),
+                ..scope
+            },
+            None
+        )
+        .is_err());
+    }
+
     #[test]
     fn commit_draft_identity_survives_staging_without_ignoring_real_edits() {
         struct Fixture(std::path::PathBuf);

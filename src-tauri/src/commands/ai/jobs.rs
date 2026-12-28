@@ -271,6 +271,7 @@ mod tests {
             full: "test".into(),
             fingerprint: "hash".into(),
             draft_fingerprint: None,
+            branch_match: None,
             estimated_tokens: 1,
             carry_tokens: 0,
             large: false,
