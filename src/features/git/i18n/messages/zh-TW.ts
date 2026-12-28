@@ -792,6 +792,10 @@ export const zhTW: Record<string, string> = {
   'git.resolveAllBoth': '全部同時保留',
   已有提交自动跳过钩子: '既有提交自動跳過掛鉤',
   '冲突内容已处理，待标记已解决': '衝突內容已處理，待標記為已解決',
+  '剩余 {count} 个冲突块': '剩餘 {count} 個衝突區塊',
+  上一个未解决的冲突: '上一個未解決的衝突',
+  下一个未解决的冲突: '下一個未解決的衝突',
+  定位未解决的冲突: '定位未解決的衝突',
   'git.pendingConflict': '待解決衝突',
   'git.conflictRebaseSides':
     '重定基底時，階段 2（ours）是目標分支；階段 3（theirs）是正在重播的提交。',

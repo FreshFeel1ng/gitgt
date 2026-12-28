@@ -848,6 +848,10 @@ export const ja: Record<string, string> = {
   'git.resolveAllBoth': 'すべて両方を保持',
   已有提交自动跳过钩子: '既存のコミットではフックを自動的にスキップ',
   '冲突内容已处理，待标记已解决': '内容は解決済みです。解決済みとしてマークしてください',
+  '剩余 {count} 个冲突块': '未解決の競合ブロック {count} 件',
+  上一个未解决的冲突: '前の未解決の競合',
+  下一个未解决的冲突: '次の未解決の競合',
+  定位未解决的冲突: '未解決の競合に移動',
   'git.pendingConflict': 'コミット前に競合を解決',
   'git.conflictRebaseSides':
     'リベース中、stage 2 (ours) は移動先ブランチ、stage 3 (theirs) は再適用中のコミットです。',

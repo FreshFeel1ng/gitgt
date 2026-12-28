@@ -840,6 +840,10 @@ export const ko: Record<string, string> = {
   'git.resolveAllBoth': '모두 양쪽 유지',
   已有提交自动跳过钩子: '기존 커밋의 훅을 자동으로 건너뜁니다',
   '冲突内容已处理，待标记已解决': '내용을 해결했습니다. 해결됨으로 표시하세요',
+  '剩余 {count} 个冲突块': '남은 충돌 블록 {count}개',
+  上一个未解决的冲突: '이전 미해결 충돌',
+  下一个未解决的冲突: '다음 미해결 충돌',
+  定位未解决的冲突: '미해결 충돌로 이동',
   'git.pendingConflict': '커밋 전에 충돌 해결',
   'git.conflictRebaseSides':
     '리베이스 중 stage 2 (ours)는 대상 브랜치이며 stage 3 (theirs)는 다시 적용하는 커밋입니다.',

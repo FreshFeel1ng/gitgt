@@ -851,6 +851,10 @@ export const en: Record<string, string> = {
   'git.resolveAllBoth': 'Keep both sides for all',
   已有提交自动跳过钩子: 'Hooks are skipped automatically for existing commits',
   '冲突内容已处理，待标记已解决': 'Content resolved; mark as resolved',
+  '剩余 {count} 个冲突块': 'Unresolved blocks ({count})',
+  上一个未解决的冲突: 'Previous unresolved conflict',
+  下一个未解决的冲突: 'Next unresolved conflict',
+  定位未解决的冲突: 'Locate unresolved conflict',
   'git.pendingConflict': 'Resolve before committing',
   'git.conflictRebaseSides':
     'During rebase, stage 2 (ours) is the target branch. Stage 3 (theirs) is the commit being replayed.',

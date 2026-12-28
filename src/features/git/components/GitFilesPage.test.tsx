@@ -1453,6 +1453,77 @@ it('defaults to block resolution, keeps file controls separate and switches back
   )
 })
 
+it('cycles remaining blocks without changing Git state, even when the preview cannot scroll further', async () => {
+  status = { ...blank(), conflicts: [{ path: 'file.txt', status: 'UU' }] }
+  await act(async () => {
+    await import('./GitConflictPreview')
+  })
+  const initial = await api.gitConflictPreview(repository, 'file.txt', 'fixture')
+  const blocks = [0, 1, 2].map((index) => ({
+    ...initial.blocks[0],
+    id: String(index),
+    startLine: 2 + index * 6,
+    endLine: 6 + index * 6,
+  }))
+  vi.mocked(api.gitConflictPreview).mockResolvedValue({ ...initial, blocks })
+  const resolve = vi.spyOn(api, 'gitResolveConflict').mockResolvedValue(undefined)
+  await render()
+  const button = (label: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+  const next = t('下一个未解决的冲突'),
+    prev = t('上一个未解决的冲突')
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-conflict-block]')).toHaveLength(3))
+  expect(host.textContent).toContain(t('剩余 {count} 个冲突块', { count: 3 }))
+  expect(button(next)?.dataset.tip).toBe(next)
+  const reads = vi.mocked(api.gitConflictPreview).mock.calls.length
+  const headers = [...host.querySelectorAll<HTMLElement>('[data-conflict-block]')]
+  const pane = host.querySelector<HTMLElement>('.diff-selectable')!
+  let offset = 0
+  Object.defineProperty(pane, 'scrollTop', {
+    get: () => offset,
+    set: (top: number) => {
+      offset = Math.min(200, top)
+    },
+  })
+  headers.forEach((header, index) =>
+    vi
+      .spyOn(header, 'getBoundingClientRect')
+      .mockImplementation(() => new DOMRect(0, 50 + index * 150 - offset, 100, 24)),
+  )
+  for (const [action, index, top] of [
+    [next, 0, 50],
+    [next, 1, 200],
+    [next, 2, 200],
+    [next, 0, 50],
+    [prev, 2, 200],
+    [prev, 1, 200],
+  ] as const) {
+    await click(button(action))
+    expect(offset).toBe(top)
+    expect(host.querySelector('[data-conflict-block][aria-current="location"]')).toBe(
+      headers[index],
+    )
+  }
+  pane.scrollTop = 24
+  pane.dispatchEvent(new Event('scroll'))
+  await click(button(next))
+  expect(offset).toBe(50)
+  expect(api.gitConflictPreview).toHaveBeenCalledTimes(reads)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(api.gitStage).not.toHaveBeenCalled()
+  vi.mocked(api.gitConflictPreview).mockResolvedValue({ ...initial, fingerprint: 'remaining' })
+  await act(async () => useTabs.getState().bump(repository))
+  expect(host.textContent).toContain(t('剩余 {count} 个冲突块', { count: 1 }))
+  expect(button(next)).toBeNull()
+  expect(button(prev)).toBeNull()
+  expect(button(t('定位未解决的冲突'))).not.toBeNull()
+  expect(host.querySelector('[aria-current="location"]')).toBeNull()
+  vi.mocked(api.gitConflictPreview).mockResolvedValue({ ...initial, truncated: true })
+  await act(async () => useTabs.getState().bump(repository))
+  expect(button(t('定位未解决的冲突'))).toBeNull()
+  expect(host.textContent).not.toContain(t('剩余 {count} 个冲突块', { count: 1 }))
+})
+
 it('keeps file-level resolution available if the conflict block preview is unreadable', async () => {
   status = { ...blank(), conflicts: [{ path: 'file.txt', status: 'UU' }] }
   vi.mocked(api.gitConflictPreview).mockRejectedValue(new Error('malformed markers'))

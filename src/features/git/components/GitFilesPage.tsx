@@ -346,6 +346,10 @@ export function GitFilesPage({ root }: { root: string }) {
       : 'conflict'
     : view
   const conflictPreview = useGitConflictPreview(root, selectedConflict, epoch)
+  const navigateConflict = useRef<(direction: 1 | -1) => void>(null)
+  const blockView = selectedConflict && (activeView === 'conflict' || activeView === 'unified')
+  const remaining =
+    !image && !conflictPreview.data?.truncated ? (conflictPreview.data?.blocks.length ?? 0) : 0
   const readyConflicts = useMemo(
     () => new Set(conflictPreview.ready && selectedConflict ? [selectedConflict.path] : []),
     [conflictPreview.ready, selectedConflict],
@@ -608,6 +612,22 @@ export function GitFilesPage({ root }: { root: string }) {
   const rebasing = status?.operation?.kind === 'rebase'
   const currentSideLabel = t(rebasing ? 'git.resolveRebaseTarget' : 'git.resolveCurrent'),
     incomingSideLabel = t(rebasing ? 'git.resolveRebaseCommit' : 'git.resolveIncoming')
+  const conflictJump = (
+    direction: -1 | 1,
+    label: string,
+    icon: 'locate' | 'arrow-up' | 'arrow-down',
+  ) => (
+    <button
+      type="button"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg hover:bg-hover disabled:opacity-40"
+      aria-label={label}
+      data-tip={label}
+      disabled={conflictPreview.refreshing || loadedPreview !== previewKey}
+      onClick={() => navigateConflict.current?.(direction)}
+    >
+      <Icon name={icon} size={15} />
+    </button>
+  )
   const resolve = async (
     file: GitFile,
     strategy: 'ours' | 'theirs' | 'both',
@@ -1281,13 +1301,24 @@ export function GitFilesPage({ root }: { root: string }) {
                 <div className="flex shrink-0 flex-col gap-2 border-b border-line-soft px-3 py-2 text-xs">
                   <div className="flex items-center gap-2 text-conflict">
                     <Icon name="warning" size={15} className="shrink-0" />
-                    <span>
-                      {t(
-                        conflictPreview.ready
-                          ? '冲突内容已处理，待标记已解决'
-                          : 'git.pendingConflict',
-                      )}
+                    <span role="status">
+                      {remaining
+                        ? t('剩余 {count} 个冲突块', { count: remaining })
+                        : t(
+                            conflictPreview.ready
+                              ? '冲突内容已处理，待标记已解决'
+                              : 'git.pendingConflict',
+                          )}
                     </span>
+                    {blockView &&
+                      remaining === 1 &&
+                      conflictJump(1, t('定位未解决的冲突'), 'locate')}
+                    {blockView && remaining > 1 && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        {conflictJump(-1, t('上一个未解决的冲突'), 'arrow-up')}
+                        {conflictJump(1, t('下一个未解决的冲突'), 'arrow-down')}
+                      </div>
+                    )}
                   </div>
                   <div className="conflict-actions" role="group" aria-label={t('git.conflictView')}>
                     {aiEnabled && (
@@ -1348,9 +1379,10 @@ export function GitFilesPage({ root }: { root: string }) {
                     epoch={epoch}
                   />
                 </Suspense>
-              ) : selectedConflict && (activeView === 'conflict' || activeView === 'unified') ? (
+              ) : blockView ? (
                 <Suspense fallback={<span>{t('diff.loading')}</span>}>
                   <GitConflictPreview
+                    navigate={navigateConflict}
                     onAiResolve={aiEnabled ? (id) => aiResolve([chosen.file.path], id) : undefined}
                     aiLabel={aiT('AI 处理')}
                     aiRunning={conflictAiRunning}

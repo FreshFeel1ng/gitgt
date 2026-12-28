@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type Ref, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GitConflictPreview as Preview, GitConflictSelection } from '../lib/ipc'
 import { copyText } from '../lib/clipboard'
 import { useT } from '../i18n'
@@ -6,6 +6,7 @@ import { ContextMenu } from './ContextMenu'
 import { conflictContext, conflictDiff } from '../lib/conflictDiff'
 import { settingsButton } from './SettingsControls'
 export default function GitConflictPreview({
+  navigate,
   data,
   refreshing,
   patch,
@@ -22,6 +23,7 @@ export default function GitConflictPreview({
   aiLabel,
   aiRunning,
 }: {
+  navigate?: Ref<(direction: 1 | -1) => void>
   data: Preview | null
   refreshing: boolean
   initialScrollTop?: number
@@ -47,6 +49,40 @@ export default function GitConflictPreview({
       top: number
       anchor?: { index: number; remaining: number; offset: number }
     } | null>(null)
+  // At the bottom, several headers can share the same clamped scroll position.
+  const location = useRef<{ header: HTMLElement; top: number } | null>(null)
+  const clearLocation = () => {
+    location.current?.header.removeAttribute('aria-current')
+    location.current = null
+  }
+  useLayoutEffect(() => clearLocation, [data, focused])
+  useImperativeHandle(navigate, () => (direction) => {
+    const node = rootNode.current
+    if (!node || refreshing || data?.truncated) return
+    const headers = node.querySelectorAll<HTMLElement>('[data-conflict-block]')
+    if (!headers.length) return
+    const top = node.getBoundingClientRect().top
+    const current = location.current
+    let index: number
+    if (current && current.top === node.scrollTop && node.contains(current.header)) {
+      index = Number(current.header.dataset.conflictBlock) + direction
+    } else {
+      // After manual scrolling, find the adjacent header without measuring every block.
+      let low = 0,
+        high = headers.length
+      while (low < high) {
+        const mid = (low + high) >>> 1
+        if (headers[mid].getBoundingClientRect().top < top + direction * 0.5) low = mid + 1
+        else high = mid
+      }
+      index = direction === 1 ? low : low - 1
+    }
+    clearLocation()
+    const header = headers[(index + headers.length) % headers.length]
+    node.scrollTop += header.getBoundingClientRect().top - top
+    header.setAttribute('aria-current', 'location')
+    location.current = { header, top: node.scrollTop }
+  })
   useLayoutEffect(() => {
     const node = rootNode.current
     if (!node || !data) return
@@ -171,6 +207,7 @@ export default function GitConflictPreview({
       ref={rootNode}
       onScroll={(event) => {
         scrollPosition.current = event.currentTarget.scrollTop
+        if (location.current && location.current.top !== scrollPosition.current) clearLocation()
         onScrollPosition?.(scrollPosition.current)
       }}
       onCopy={(event) => {

@@ -858,6 +858,10 @@ export const es: Record<string, string> = {
   'git.resolveAllBoth': 'Conservar ambos para todos',
   已有提交自动跳过钩子: 'Los hooks se omiten automáticamente para commits existentes',
   '冲突内容已处理，待标记已解决': 'Contenido resuelto; marca el archivo como resuelto',
+  '剩余 {count} 个冲突块': 'Bloques sin resolver ({count})',
+  上一个未解决的冲突: 'Conflicto anterior sin resolver',
+  下一个未解决的冲突: 'Siguiente conflicto sin resolver',
+  定位未解决的冲突: 'Localizar el conflicto sin resolver',
   'git.pendingConflict': 'Resuelve antes de confirmar',
   'git.conflictRebaseSides':
     'Durante un rebase, stage 2 (ours) es la rama de destino y stage 3 (theirs) es el commit que se reproduce.',

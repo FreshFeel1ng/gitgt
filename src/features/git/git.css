@@ -377,6 +377,10 @@ html[data-scheme='dark'] .git-workspace {
   white-space: normal;
   overflow-wrap: anywhere;
 }
+.conflict-actions[aria-current='location'] {
+  background: var(--c-row-selected);
+  box-shadow: inset 3px 0 var(--c-accent);
+}
 .conflict-side {
   min-width: 0;
   border-left: 3px solid var(--conflict-side-color);
