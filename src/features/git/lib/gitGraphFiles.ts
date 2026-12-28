@@ -4,6 +4,11 @@ export type GitFileRow = { path: string; name: string; depth: number; file?: Git
 const fileRowBasePadding = 12
 const fileTreeIndent = 14
 
+/** A diff may contain both the file "src" and the directory holding "src/index.ts". */
+export function gitFileRowKey(path: string, file?: GitFile) {
+  return file ? path : `${path}/`
+}
+
 export function gitFileRowPadding(depth: number) {
   return fileRowBasePadding + depth * fileTreeIndent
 }
@@ -25,25 +30,26 @@ export function gitFileRows(
   const compare = new Intl.Collator(locale, { numeric: true }).compare
   const sorted = [...files].sort((a, b) => compare(a.path, b.path))
   if (!tree) return sorted.map((file) => ({ path: file.path, name: file.path, depth: 0, file }))
-  type Node = { path: string; name: string; file?: GitFile; children: Map<string, Node> }
-  const root: Node = { path: '', name: '', children: new Map() }
+  type Node = { path: string; name: string; file?: GitFile; children?: Map<string, Node> }
+  const root: Node = { path: '', name: '' }
   for (const file of sorted) {
-    let node = root,
-      path = ''
+    let node = root
     const parts = file.path.split('/')
     for (const [index, name] of parts.entries()) {
-      path = path ? `${path}/${name}` : name
-      let child = node.children.get(name)
+      const key = gitFileRowKey(name, index === parts.length - 1 ? file : undefined)
+      const children = (node.children ??= new Map<string, Node>())
+      let child = children.get(key)
       if (!child) {
-        child = { path, name, children: new Map() }
-        node.children.set(name, child)
+        child = { path: node.path ? `${node.path}/${name}` : name, name }
+        children.set(key, child)
       }
-      if (index === parts.length - 1) child.file = file
       node = child
     }
+    node.file = file
   }
   const rows: GitFileRow[] = []
   const visit = (node: Node, depth: number) => {
+    if (!node.children) return
     for (const child of [...node.children.values()].sort(
       (a, b) => Number(Boolean(a.file)) - Number(Boolean(b.file)) || compare(a.name, b.name),
     )) {

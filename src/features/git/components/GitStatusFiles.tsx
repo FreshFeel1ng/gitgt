@@ -1,7 +1,13 @@
 import { useGitFileViewport } from '../lib/useGitFileViewport'
 import { useMemo, useState } from 'react'
 import type { GitFile } from '../lib/ipc'
-import { gitFileRows, gitFileRowPadding, gitFileTreeMinWidth } from '../lib/gitGraphFiles'
+import {
+  type GitFileRow,
+  gitFileRows,
+  gitFileRowKey,
+  gitFileRowPadding,
+  gitFileTreeMinWidth,
+} from '../lib/gitGraphFiles'
 import { useLocale, useT } from '../i18n'
 import { Icon } from './Icon'
 import { FileIcon, fileStatusClass } from './FileIcon'
@@ -35,7 +41,7 @@ export function GitStatusFiles({
   onSelect: (
     file: GitFile,
     event: Pick<React.MouseEvent, 'shiftKey' | 'ctrlKey' | 'metaKey'>,
-    visiblePaths: string[],
+    visiblePaths?: string[],
   ) => void
   onToggle: (file: GitFile) => void
   onSelectAll: () => void
@@ -62,13 +68,22 @@ export function GitStatusFiles({
     initialScrollTop,
     'status',
   )
-  const toggle = (path: string) =>
+  const toggle = (path: string, closed?: boolean) =>
     setCollapsed((current) => {
       const next = new Set(current)
-      if (next.has(path)) next.delete(path)
-      else next.add(path)
+      if (closed ?? !next.has(path)) next.add(path)
+      else next.delete(path)
       return next
     })
+  const activate = (row: GitFileRow, event: React.MouseEvent | React.KeyboardEvent) => {
+    if (!row.file) return toggle(row.path)
+    // Only range selection needs the visible paths in display order.
+    onSelect(
+      row.file,
+      event,
+      event.shiftKey ? rows.filter((item) => item.file).map((item) => item.path) : undefined,
+    )
+  }
   return (
     <div
       ref={container}
@@ -134,14 +149,14 @@ export function GitStatusFiles({
               conflict = conflicts.has(row.path)
             return (
               <div
-                key={row.path}
+                key={gitFileRowKey(row.path, file)}
                 role={tree ? 'treeitem' : 'option'}
                 aria-level={tree ? row.depth + 1 : undefined}
                 aria-selected={file ? selected.has(row.path) : undefined}
                 aria-expanded={!file ? !collapsed.has(row.path) : undefined}
                 tabIndex={0}
                 draggable={Boolean(file && !disabled && !conflict)}
-                className={`git-file-row flex items-center gap-1 pr-2 text-xs ${file && !disabled && !conflict ? 'cursor-grab active:cursor-grabbing' : ''} ${selected.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
+                className={`git-file-row flex items-center gap-1 pr-2 text-xs ${file && !disabled && !conflict ? 'cursor-grab active:cursor-grabbing' : ''} ${file && selected.has(row.path) ? 'bg-row-selected' : 'hover:bg-hover'}`}
                 style={{ height: rowHeight, paddingLeft: gitFileRowPadding(row.depth) }}
                 title={row.file?.originalPath ? `${row.file.originalPath} → ${row.path}` : row.path}
                 onDragStart={(event) => {
@@ -167,32 +182,18 @@ export function GitStatusFiles({
                   if (!(event.target as Element).closest('button,input'))
                     event.currentTarget.focus({ preventScroll: true })
                 }}
-                onClick={(event) =>
-                  file
-                    ? onSelect(
-                        file,
-                        event,
-                        rows.filter((row) => row.file).map((row) => row.path),
-                      )
-                    : toggle(row.path)
-                }
+                onClick={(event) => activate(row, event)}
                 onDoubleClick={() => {
                   if (file && !disabled) onToggle(file)
                 }}
                 onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget) return
                   if (event.key === 'Enter') {
                     event.preventDefault()
-                    if (file)
-                      onSelect(
-                        file,
-                        event,
-                        rows.filter((row) => row.file).map((row) => row.path),
-                      )
-                    else toggle(row.path)
-                  }
-                  if (!file && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
+                    activate(row, event)
+                  } else if (!file && ['ArrowLeft', 'ArrowRight'].includes(event.key)) {
                     event.preventDefault()
-                    toggle(row.path)
+                    toggle(row.path, event.key === 'ArrowLeft')
                   }
                 }}
                 onContextMenu={(event) => {

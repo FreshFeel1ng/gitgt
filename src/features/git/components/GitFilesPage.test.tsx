@@ -334,6 +334,60 @@ describe('Git file status workflow', () => {
     ).not.toContain('min-width:')
   })
 
+  it.each(['history', 'status'])(
+    'keeps same-path folders and files independent in %s',
+    async (view) => {
+      const files = [
+        { path: 'src', status: 'D' },
+        { path: 'src/index.ts', status: 'A' },
+      ]
+      const props = statusListProps()
+      props.selected.add('src')
+      await act(async () =>
+        renderer.render(
+          view === 'history' ? (
+            <GitGraphFiles files={files} tree selected="src" onSelect={props.onSelect} />
+          ) : (
+            <GitStatusFiles {...props} files={files} tree />
+          ),
+        ),
+      )
+      const folder = host.querySelector<HTMLElement>('[title="src"][aria-expanded]')!
+      const file = host.querySelector<HTMLElement>('[title="src"][aria-selected="true"]')!
+      const child = () => host.querySelector('[title="src/index.ts"]')
+      expect(folder.classList).not.toContain('bg-row-selected')
+      expect(file.classList).toContain('bg-row-selected')
+      expect(child()).not.toBeNull()
+      for (const key of ['ArrowLeft', 'ArrowLeft', 'ArrowRight', 'ArrowRight']) {
+        await act(async () =>
+          folder.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })),
+        )
+        expect(Boolean(child())).toBe(key === 'ArrowRight')
+      }
+      if (view === 'status') {
+        for (const control of file.querySelectorAll('input,button')) {
+          const event = new KeyboardEvent('keydown', {
+            key: 'Enter',
+            bubbles: true,
+            cancelable: true,
+          })
+          await act(async () => control.dispatchEvent(event))
+          expect(event.defaultPrevented).toBe(false)
+        }
+      }
+      await click(folder)
+      expect(child()).toBeNull()
+      expect(props.onSelect).not.toHaveBeenCalled()
+      await click(file)
+      expect(props.onSelect.mock.calls[0][0]).toEqual(view === 'history' ? 'src' : files[0])
+      await click(folder)
+      await click(child())
+      expect(props.onSelect.mock.calls[1][0]).toEqual(
+        view === 'history' ? 'src/index.ts' : files[1],
+      )
+    },
+  )
+
   it('stages and unstages files by dragging them between the two status lists', async () => {
     status = {
       ...blank(),

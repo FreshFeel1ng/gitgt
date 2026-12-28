@@ -1,5 +1,11 @@
 import { expect, it } from 'vitest'
-import { gitCommitDay, gitFileRows, gitFileRowPadding, gitFileTreeMinWidth } from './gitGraphFiles'
+import {
+  gitCommitDay,
+  gitFileRows,
+  gitFileRowKey,
+  gitFileRowPadding,
+  gitFileTreeMinWidth,
+} from './gitGraphFiles'
 const files = [
   { path: 'src/z.ts', status: 'M' },
   { path: 'README.md', status: 'A' },
@@ -23,6 +29,25 @@ it('sorts the displayed names and builds folders from only the loaded files', ()
     'src',
     'README.md',
   ])
+})
+it('retains both sides of file and directory replacements regardless of order or nesting', () => {
+  for (const path of ['src', 'a/中文/old.name']) {
+    for (const status of ['D', 'A']) {
+      const file = { path, status }
+      const child = { path: `${path}/file.ts`, status: status === 'D' ? 'A' : 'D' }
+      for (const items of [
+        [file, child],
+        [child, file],
+      ]) {
+        const rows = gitFileRows(items, true, new Set(), 'en')
+        const keys = rows.map((row) => gitFileRowKey(row.path, row.file))
+        expect(new Set(keys).size).toBe(rows.length)
+        expect(rows.flatMap((row) => row.file ?? [])).toEqual([child, file])
+        const collapsed = gitFileRows(items, true, new Set([path]), 'en')
+        expect(collapsed.flatMap((row) => row.file ?? [])).toEqual([file])
+      }
+    }
+  }
 })
 it('uses local calendar days across month boundaries rather than elapsed hours', () => {
   const now = new Date(2026, 11, 1, 0, 5)

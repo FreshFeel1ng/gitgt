@@ -5,7 +5,12 @@ import { useGitFilePresence } from '../lib/useGitFilePresence'
 import { useWorkspace } from '../store/workspace'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GitFile } from '../lib/ipc'
-import { gitFileRows, gitFileRowPadding, gitFileTreeMinWidth } from '../lib/gitGraphFiles'
+import {
+  gitFileRows,
+  gitFileRowKey,
+  gitFileRowPadding,
+  gitFileTreeMinWidth,
+} from '../lib/gitGraphFiles'
 import { currentLocale } from '../i18n'
 import { Icon } from './Icon'
 import { FileIcon, fileStatusClass, isConflictFileStatus } from './FileIcon'
@@ -89,7 +94,7 @@ export function GitGraphFiles({
           <div className="absolute inset-x-0" style={{ top: start * rowHeight }}>
             {rows.slice(start, end).map((row) => (
               <button
-                key={row.path}
+                key={gitFileRowKey(row.path, row.file)}
                 role={tree ? 'treeitem' : 'listitem'}
                 aria-level={tree ? row.depth + 1 : undefined}
                 aria-expanded={!row.file ? !collapsed.has(row.path) : undefined}

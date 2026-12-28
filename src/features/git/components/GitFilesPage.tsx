@@ -534,14 +534,13 @@ export function GitFilesPage({ root }: { root: string }) {
     visiblePaths?: string[],
   ) => {
     setChosen({ file, staged: isStaged })
-    const group = visiblePaths ?? (isStaged ? staged : changes).map((item) => item.path)
     let paths = [file.path],
       anchor = file.path
-    if (event.shiftKey && selection.staged === isStaged && selection.anchor) {
-      const left = group.indexOf(selection.anchor),
-        right = group.indexOf(file.path)
+    if (visiblePaths && event.shiftKey && selection.staged === isStaged && selection.anchor) {
+      const left = visiblePaths.indexOf(selection.anchor),
+        right = visiblePaths.indexOf(file.path)
       if (left >= 0 && right >= 0)
-        paths = group.slice(Math.min(left, right), Math.max(left, right) + 1)
+        paths = visiblePaths.slice(Math.min(left, right), Math.max(left, right) + 1)
 
       anchor = selection.anchor
     } else if ((event.ctrlKey || event.metaKey) && selection.staged === isStaged) {
