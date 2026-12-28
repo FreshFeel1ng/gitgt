@@ -7,7 +7,6 @@ use crate::{
     paths,
     state::AppState,
 };
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -322,21 +321,33 @@ pub(super) fn capture_stderr_with_hooks<R: Read>(
     })
 }
 
-pub(super) struct CaptureReader {
-    inner: std::process::ChildStdout,
-    captured: Arc<Mutex<Vec<u8>>>,
+pub(super) struct CaptureReader<'a, R = std::process::ChildStdout> {
+    inner: R,
+    captured: Option<&'a mut Vec<u8>>,
 }
-impl Read for CaptureReader {
+impl<R: Read> Read for CaptureReader<'_, R> {
     fn read(&mut self, output: &mut [u8]) -> std::io::Result<usize> {
         let count = self.inner.read(output)?;
-        if count > 0 {
-            let mut captured = self.captured.lock();
+        if let Some(captured) = &mut self.captured {
             let remaining =
                 super::git_command_history::capture_limit().saturating_sub(captured.len());
             captured.extend_from_slice(&output[..count.min(remaining)]);
         }
         Ok(count)
     }
+}
+
+fn read_stdout<R: Read, T>(
+    inner: R,
+    record: bool,
+    reader: impl FnOnce(CaptureReader<'_, R>) -> std::io::Result<T>,
+) -> (std::io::Result<T>, Vec<u8>) {
+    let mut captured = Vec::new();
+    let output = reader(CaptureReader {
+        inner,
+        captured: record.then_some(&mut captured),
+    });
+    (output, captured)
 }
 pub(super) fn bounded(
     root: &str,
@@ -386,7 +397,7 @@ pub(super) fn stream<'a, T: Send + 'static>(
     input: Option<&[u8]>,
     seconds: u64,
     enough: Arc<AtomicBool>,
-    reader: impl FnOnce(CaptureReader) -> std::io::Result<T> + Send + 'static,
+    reader: impl FnOnce(CaptureReader<'_>) -> std::io::Result<T> + Send + 'static,
 ) -> AppResult<T> {
     stream_inner(
         command, root, args, cancel, input, seconds, enough, false, reader,
@@ -402,7 +413,7 @@ fn stream_inner<'a, T: Send + 'static>(
     seconds: u64,
     enough: Arc<AtomicBool>,
     capture_hook_trace: bool,
-    reader: impl FnOnce(CaptureReader) -> std::io::Result<T> + Send + 'static,
+    reader: impl FnOnce(CaptureReader<'_>) -> std::io::Result<T> + Send + 'static,
 ) -> AppResult<T> {
     let (command, mut command_log) = command.into().start(root);
     if let Err(error) = super::git_transport::prepare(command, root, args, cancel) {
@@ -429,16 +440,8 @@ fn stream_inner<'a, T: Send + 'static>(
         .stderr
         .take()
         .ok_or_else(|| AppError::c("git.spawnFailed"))?;
-    let captured_stdout = Arc::new(Mutex::new(Vec::with_capacity(
-        super::git_command_history::capture_limit(),
-    )));
-    let reader_capture = captured_stdout.clone();
-    let out = std::thread::spawn(move || {
-        reader(CaptureReader {
-            inner: stdout,
-            captured: reader_capture,
-        })
-    });
+    let record_stdout = command_log.is_some();
+    let out = std::thread::spawn(move || read_stdout(stdout, record_stdout, reader));
     let err = std::thread::spawn(move || {
         if capture_hook_trace {
             capture_stderr_with_hooks(stderr, limits().stderr_bytes)
@@ -494,14 +497,16 @@ fn stream_inner<'a, T: Send + 'static>(
     // exited here; taskkill cannot recover its tree and adds a process per read.
     #[cfg(unix)]
     kill_group(&mut child);
-    let output = out.join().map_err(|_| AppError::c("git.readFailed"))??;
-    let error = err.join().map_err(|_| AppError::c("git.readFailed"))??;
+    let output = out.join();
+    let error = err.join();
     if let Some(writer) = writer {
         let _ = writer.join();
     }
+    let (output, stdout_capture) = output.map_err(|_| AppError::c("git.readFailed"))?;
+    let output = output?;
+    let error = error.map_err(|_| AppError::c("git.readFailed"))??;
     if let Some(code) = stopped {
         if let Some(log) = command_log.take() {
-            let stdout_capture = captured_stdout.lock().clone();
             log.finish(false, None, &stdout_capture, &error.output, Some(code));
         }
         return Err(AppError::c(code));
@@ -510,7 +515,6 @@ fn stream_inner<'a, T: Send + 'static>(
         Ok(status) => status,
         Err(error) => {
             if let Some(log) = command_log.take() {
-                let stdout_capture = captured_stdout.lock().clone();
                 let detail = error.to_string();
                 log.finish(
                     false,
@@ -526,7 +530,6 @@ fn stream_inner<'a, T: Send + 'static>(
     if let Some(log) = command_log.take() {
         let detail =
             (!status.success()).then(|| format!("Git exited with code {:?}", status.code()));
-        let stdout_capture = captured_stdout.lock().clone();
         log.finish(
             status.success(),
             status.code(),
@@ -2236,6 +2239,24 @@ pub fn git_graph_blame(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silent_and_recorded_reads_deliver_the_same_stream_with_only_a_bounded_history_prefix() {
+        let limit = super::super::git_command_history::capture_limit();
+        for size in [0, 1, limit, limit * 2 + 1] {
+            let input: Vec<_> = (0..size).map(|i| i as u8).collect();
+            for record in [false, true] {
+                let (output, captured) = read_stdout(input.as_slice(), record, |mut reader| {
+                    let mut output = Vec::new();
+                    reader.read_to_end(&mut output)?;
+                    Ok(output)
+                });
+                assert_eq!(output.unwrap(), input);
+                assert_eq!(captured, input[..if record { size.min(limit) } else { 0 }]);
+            }
+        }
+    }
+
     #[test]
     fn seed_preflight_rejects_only_impossible_sizes() {
         for count in [1, 200, MAX_GRAPH_LAYOUT_SEED_COMMITS] {

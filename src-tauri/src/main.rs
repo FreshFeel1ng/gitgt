@@ -540,6 +540,7 @@ fn main() {
                 app.state::<state::AppState>().cleanup_external_files();
                 app.state::<state::AppState>().quick_look.close(None);
                 app.state::<state::AppState>().kill_all_tasks();
+                commands::git_command_history::flush_on_exit();
             }
             _ => {}
         });

@@ -89,7 +89,7 @@ fn diff_snapshot(
         None,
         20,
         Arc::new(AtomicBool::new(false)),
-        capture_diff,
+        |output| capture_diff(output),
     )
 }
 

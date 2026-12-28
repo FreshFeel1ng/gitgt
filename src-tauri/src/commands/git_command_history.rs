@@ -50,12 +50,73 @@ pub struct GitCommandRecord {
 struct PendingWrite {
     key: String,
     path: PathBuf,
-    bytes: Vec<u8>,
+    records: Arc<Vec<GitCommandRecord>>,
+}
+
+impl PendingWrite {
+    fn write(&self) -> std::io::Result<()> {
+        let bytes = history_bytes(&self.records)?;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        paths::write_atomic(&self.path, &bytes)
+    }
+
+    fn persist(&self, app: &tauri::AppHandle) {
+        if let Err(error) = self.write() {
+            let entry = serde_json::json!({
+                "time": now_ms().to_string(),
+                "kind": "git-command-history-write",
+                "reason": error.to_string()
+            });
+            if let Err(log_error) = crate::error_log::append_error_log(app.clone(), entry) {
+                eprintln!("Could not persist Git command history: {error}; logging: {log_error}");
+            }
+        }
+    }
+}
+
+fn history_bytes(records: &[GitCommandRecord]) -> std::io::Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec(records)?;
+    let budget = limits().storage_bytes as usize;
+    if bytes.len() <= budget {
+        return Ok(bytes);
+    }
+    // Escapes can almost double the encoded size. Only shorten older output on disk,
+    // retaining the latest transcript and every command, timestamp and result status.
+    let mut excess = bytes.len() - budget;
+    let mut rows = records.to_vec();
+    let mut limit = limits().output_bytes / 2;
+    'trim: while limit >= OUTPUT_TRUNCATED.len() {
+        for row in rows.iter_mut().take(records.len().saturating_sub(1)) {
+            for text in [&mut row.stdout, &mut row.stderr, &mut row.result] {
+                if text.len() <= limit {
+                    continue;
+                }
+                let before = serde_json::to_vec(&*text)?.len();
+                *text = truncated_text(text, limit);
+                excess =
+                    excess.saturating_sub(before.saturating_sub(serde_json::to_vec(&*text)?.len()));
+                if excess == 0 {
+                    break 'trim;
+                }
+            }
+        }
+        limit /= 2;
+    }
+    bytes.clear();
+    serde_json::to_writer(&mut bytes, &rows)?;
+    if bytes.len() > budget {
+        return Err(std::io::Error::other(
+            "Command history exceeds storage limit",
+        ));
+    }
+    Ok(bytes)
 }
 
 #[derive(Default)]
 struct Cache {
-    histories: HashMap<String, Vec<GitCommandRecord>>,
+    histories: HashMap<String, Arc<Vec<GitCommandRecord>>>,
     order: VecDeque<String>,
     active: HashMap<String, ActiveCommands>,
 }
@@ -85,10 +146,67 @@ impl ActiveCommands {
     }
 }
 
+#[derive(Default)]
 struct WriterQueue {
     pending: Mutex<VecDeque<PendingWrite>>,
     ready: Condvar,
     space: Condvar,
+}
+
+impl WriterQueue {
+    // Producers hold the cache lock until publication. The worker only takes this queue lock
+    // and never holds it during serialization or disk I/O.
+    fn enqueue(&self, write: PendingWrite) {
+        let mut pending = self.pending.lock();
+        loop {
+            pending.retain(|item| item.key != write.key);
+            if pending.len() < limits().pending_writes {
+                pending.push_back(write);
+                self.ready.notify_one();
+                return;
+            }
+            self.space.wait(&mut pending);
+        }
+    }
+
+    fn next(&self) -> PendingWrite {
+        let mut pending = self.pending.lock();
+        loop {
+            // Keep even the in-flight snapshot visible to reads after cache eviction.
+            if let Some(write) = pending.front() {
+                return write.clone();
+            }
+            self.ready.wait(&mut pending);
+        }
+    }
+
+    fn complete(&self, write: &PendingWrite) {
+        let mut pending = self.pending.lock();
+        if pending
+            .front()
+            .is_some_and(|front| Arc::ptr_eq(&front.records, &write.records))
+        {
+            pending.pop_front();
+            self.space.notify_all();
+        }
+    }
+
+    fn snapshot(&self, key: &str) -> Option<Arc<Vec<GitCommandRecord>>> {
+        self.pending
+            .lock()
+            .iter()
+            .find(|item| item.key == key)
+            .map(|item| item.records.clone())
+    }
+
+    fn drain_until(&self, deadline: Instant) {
+        let mut pending = self.pending.lock();
+        while !pending.is_empty() {
+            if self.space.wait_until(&mut pending, deadline).timed_out() {
+                break;
+            }
+        }
+    }
 }
 
 struct Store {
@@ -96,7 +214,6 @@ struct Store {
     directory: PathBuf,
     cache: Mutex<Cache>,
     writer: Option<Arc<WriterQueue>>,
-    sync_write: Mutex<()>,
 }
 
 static STORE: OnceLock<Option<Arc<Store>>> = OnceLock::new();
@@ -132,31 +249,15 @@ pub fn initialize(app: &tauri::AppHandle) {
         let _ = STORE.set(None);
         return;
     };
-    let writer = Arc::new(WriterQueue {
-        pending: Mutex::new(VecDeque::new()),
-        ready: Condvar::new(),
-        space: Condvar::new(),
-    });
+    let writer = Arc::new(WriterQueue::default());
     let worker = writer.clone();
+    let worker_app = app.clone();
     let started = thread::Builder::new()
         .name("git-command-history-writer".into())
         .spawn(move || loop {
-            let write = {
-                let mut queue = worker.pending.lock();
-                while queue.is_empty() {
-                    worker.ready.wait(&mut queue);
-                }
-                let write = queue.pop_front();
-                worker.space.notify_all();
-                write
-            };
-            let Some(write) = write else { continue };
-            if let Some(parent) = write.path.parent() {
-                if std::fs::create_dir_all(parent).is_err() {
-                    continue;
-                }
-            }
-            let _ = paths::write_atomic(&write.path, &write.bytes);
+            let write = worker.next();
+            write.persist(&worker_app);
+            worker.complete(&write);
         })
         .is_ok();
     let store = Arc::new(Store {
@@ -164,9 +265,18 @@ pub fn initialize(app: &tauri::AppHandle) {
         directory,
         cache: Mutex::new(Cache::default()),
         writer: started.then_some(writer),
-        sync_write: Mutex::new(()),
     });
     let _ = STORE.set(Some(store));
+}
+
+pub fn flush_on_exit() {
+    if let Some(writer) = STORE
+        .get()
+        .and_then(Option::as_ref)
+        .and_then(|store| store.writer.as_ref())
+    {
+        writer.drain_until(Instant::now() + Duration::from_secs(1));
+    }
 }
 
 pub struct CommandRecorder {
@@ -648,126 +758,68 @@ impl Store {
 
     fn read(&self, root: &Path) -> AppResult<Vec<GitCommandRecord>> {
         let (key, path) = self.history_path(root);
-        let mut cache = self.cache.lock();
-        self.load_cached(&mut cache, &key, &path)?;
-        Ok(cache.histories.get(&key).cloned().unwrap_or_default())
+        let records = self
+            .cache
+            .lock()
+            .load(&key, &path, self.writer.as_deref())?
+            .clone();
+        Ok(records.as_ref().clone())
     }
 
     fn begin_record(&self, root: &str, record: GitCommandRecord) -> Option<(u64, u64)> {
         let (key, path) = self.history_path(Path::new(root));
-        let (generation, revision) = {
-            let mut cache = self.cache.lock();
-            if self.load_cached(&mut cache, &key, &path).is_err() {
-                // Never replace a damaged history file with an incomplete snapshot.
-                return None;
-            }
-            let generation = cache
-                .active
-                .entry(key.clone())
-                .or_default()
-                .begin(&record.id);
-            upsert_record(cache.histories.entry(key.clone()).or_default(), record);
-            touch_cache(&mut cache, &key);
-            (generation, next_history_revision())
-        };
-        self.persist_current(&key, &path);
+        let mut cache = self.cache.lock();
+        // Never replace a damaged history file with an incomplete snapshot.
+        let records = cache.load(&key, &path, self.writer.as_deref()).ok()?;
+        let id = record.id.clone();
+        upsert_record(Arc::make_mut(records), record);
+        let generation = cache.active.entry(key.clone()).or_default().begin(&id);
+        let revision = self.persist_current(&cache, key, path);
         Some((generation, revision))
     }
 
     fn finish_record(&self, root: &str, record: GitCommandRecord, generation: u64) -> Option<u64> {
         let (key, path) = self.history_path(Path::new(root));
         let mut cache = self.cache.lock();
-        let (accepted, idle) = {
-            let active = cache.active.get_mut(&key)?;
-            let accepted = active.finish(&record.id, generation);
-            (accepted, active.count == 0)
-        };
-        if idle {
+        let active = cache.active.get_mut(&key)?;
+        let accepted = active.finish(&record.id, generation);
+        if active.count == 0 {
             cache.active.remove(&key);
         }
-        if !accepted || self.load_cached(&mut cache, &key, &path).is_err() {
+        if !accepted {
             return None;
         }
-        if !upsert_record(cache.histories.entry(key.clone()).or_default(), record) {
+        let records = cache.load(&key, &path, self.writer.as_deref()).ok()?;
+        if !upsert_record(Arc::make_mut(records), record) {
             return None;
         }
-        touch_cache(&mut cache, &key);
-        let revision = next_history_revision();
-        drop(cache);
-        self.persist_current(&key, &path);
-        Some(revision)
+        Some(self.persist_current(&cache, key, path))
     }
 
     fn clear_history(&self, root: &Path) -> u64 {
         let (key, path) = self.history_path(root);
-        let revision = {
-            let mut cache = self.cache.lock();
-            if let Some(active) = cache.active.get_mut(&key) {
-                active.clear();
-            }
-            cache.histories.insert(key.clone(), Vec::new());
-            touch_cache(&mut cache, &key);
-            trim_cache(&mut cache);
-            next_history_revision()
-        };
-        self.persist_current(&key, &path);
-        revision
-    }
-
-    fn load_cached(&self, cache: &mut Cache, key: &str, path: &Path) -> AppResult<()> {
-        if cache.histories.contains_key(key) {
-            touch_cache(cache, key);
-            return Ok(());
+        let mut cache = self.cache.lock();
+        if let Some(active) = cache.active.get_mut(&key) {
+            active.clear();
         }
-        let records = match read_history(path) {
-            Ok(records) => records,
-            Err(error) => return Err(error),
-        };
-        cache.histories.insert(key.to_owned(), records);
-        touch_cache(cache, key);
-        trim_cache(cache);
-        Ok(())
+        cache.histories.insert(key.clone(), Arc::default());
+        touch_cache(&mut cache, &key);
+        trim_cache(&mut cache);
+        self.persist_current(&cache, key, path)
     }
 
-    fn persist_current(&self, key: &str, path: &Path) {
+    fn persist_current(&self, cache: &Cache, key: String, path: PathBuf) -> u64 {
+        let write = PendingWrite {
+            records: cache.histories[&key].clone(),
+            key,
+            path,
+        };
         if let Some(writer) = &self.writer {
-            loop {
-                let cache = self.cache.lock();
-                let records = cache.histories.get(key).cloned().unwrap_or_default();
-                let Ok(bytes) = serde_json::to_vec(&records) else {
-                    return;
-                };
-                let mut pending = writer.pending.lock();
-                if let Some(existing) = pending.iter_mut().find(|item| item.key == key) {
-                    existing.path = path.to_path_buf();
-                    existing.bytes = bytes;
-                    writer.ready.notify_one();
-                    return;
-                }
-                if pending.len() < limits().pending_writes {
-                    pending.push_back(PendingWrite {
-                        key: key.to_owned(),
-                        path: path.to_path_buf(),
-                        bytes,
-                    });
-                    writer.ready.notify_one();
-                    return;
-                }
-                drop(cache);
-                writer.space.wait(&mut pending);
-            }
+            writer.enqueue(write);
         } else {
-            let _write = self.sync_write.lock();
-            let cache = self.cache.lock();
-            let records = cache.histories.get(key).cloned().unwrap_or_default();
-            let Ok(bytes) = serde_json::to_vec(&records) else {
-                return;
-            };
-            if let Some(parent) = path.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            let _ = paths::write_atomic(path, &bytes);
+            write.persist(&self.app);
         }
+        next_history_revision()
     }
 
     fn emit(&self, root: &str, record: &GitCommandRecord, revision: u64) {
@@ -807,7 +859,27 @@ struct HistoryCleared {
     revision: u64,
 }
 
-fn read_history(path: &Path) -> AppResult<Vec<GitCommandRecord>> {
+impl Cache {
+    fn load(
+        &mut self,
+        key: &str,
+        path: &Path,
+        writer: Option<&WriterQueue>,
+    ) -> AppResult<&mut Arc<Vec<GitCommandRecord>>> {
+        if !self.histories.contains_key(key) {
+            let records = match writer.and_then(|queue| queue.snapshot(key)) {
+                Some(snapshot) => snapshot,
+                None => Arc::new(read_history(path, self.active.get(key))?),
+            };
+            self.histories.insert(key.to_owned(), records);
+        }
+        touch_cache(self, key);
+        trim_cache(self);
+        Ok(self.histories.get_mut(key).expect("just loaded history"))
+    }
+}
+
+fn read_history(path: &Path, active: Option<&ActiveCommands>) -> AppResult<Vec<GitCommandRecord>> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -828,7 +900,9 @@ fn read_history(path: &Path) -> AppResult<Vec<GitCommandRecord>> {
         record.stdout = bounded_text(std::mem::take(&mut record.stdout), limits().output_bytes);
         record.stderr = bounded_text(std::mem::take(&mut record.stderr), limits().output_bytes);
         record.result = bounded_text(std::mem::take(&mut record.result), limits().output_bytes);
-        if record.status == "running" {
+        if record.status == "running"
+            && !active.is_some_and(|active| active.record_ids.contains(&record.id))
+        {
             record.status = "interrupted".into();
             record.result = "Command did not finish before the previous app session ended".into();
         }
@@ -926,6 +1000,10 @@ fn bounded_text(value: impl AsRef<str>, max_bytes: usize) -> String {
     if value.len() <= max_bytes {
         return value;
     }
+    truncated_text(&value, max_bytes)
+}
+
+fn truncated_text(value: &str, max_bytes: usize) -> String {
     let marker = OUTPUT_TRUNCATED;
     let end = max_bytes.saturating_sub(marker.len());
     let mut boundary = end.min(value.len());
@@ -1115,6 +1193,74 @@ mod tests {
     }
 
     #[test]
+    fn escaped_transcripts_fit_the_reader_without_losing_commands_or_latest_output() {
+        let mut rows = (0..limits().max_entries).map(record).collect::<Vec<_>>();
+        assert_eq!(
+            history_bytes(&rows).unwrap(),
+            serde_json::to_vec(&rows).unwrap()
+        );
+        for row in &mut rows {
+            row.command = "\\".repeat(limits().command_bytes);
+            row.stdout = "\t".repeat(limits().output_bytes);
+            row.stderr = "\"".repeat(limits().output_bytes);
+            row.result = format!("中{}", "\\".repeat(limits().output_bytes - 3));
+        }
+        let bytes = history_bytes(&rows).unwrap();
+        assert!(bytes.len() as u64 <= limits().storage_bytes);
+        let loaded: Vec<GitCommandRecord> = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(loaded.len(), rows.len());
+        for (loaded, original) in loaded.iter().zip(&rows) {
+            assert_eq!(loaded.id, original.id);
+            assert_eq!(loaded.command, original.command);
+            assert_eq!(loaded.status, original.status);
+        }
+        assert!(loaded[0].stdout.ends_with(OUTPUT_TRUNCATED));
+        assert_eq!(loaded.last().unwrap().stdout, rows.last().unwrap().stdout);
+        assert_eq!(loaded.last().unwrap().stderr, rows.last().unwrap().stderr);
+        assert_eq!(loaded.last().unwrap().result, rows.last().unwrap().result);
+    }
+
+    #[test]
+    fn evicted_history_sees_the_latest_snapshot_even_during_an_older_write() {
+        let directory =
+            std::env::temp_dir().join(format!("gitgt-history-{}", uuid::Uuid::new_v4()));
+        let path = directory.join("history.json");
+        let queue = WriterQueue::default();
+        let mut cache = Cache::default();
+        let enqueue = |rows| {
+            queue.enqueue(PendingWrite {
+                key: "project".into(),
+                path: path.clone(),
+                records: Arc::new(rows),
+            })
+        };
+        enqueue(vec![record(1)]);
+        let writing = queue.next();
+        for count in [1, 2, 0, 3] {
+            for index in 0..limits().memory_projects {
+                cache
+                    .load(&index.to_string(), &directory.join("missing"), Some(&queue))
+                    .unwrap();
+            }
+            if count != 1 {
+                enqueue((0..count).map(record).collect());
+            }
+            if count == 2 {
+                writing.write().unwrap();
+                queue.complete(&writing);
+            }
+            let rows = cache.load("project", &path, Some(&queue)).unwrap();
+            assert_eq!(rows.len(), count);
+        }
+        let latest = queue.next();
+        latest.write().unwrap();
+        queue.complete(&latest);
+        assert!(queue.snapshot("project").is_none());
+        assert_eq!(read_history(&path, None).unwrap().len(), 3);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn command_display_quotes_paths_and_hides_secret_arguments() {
         let mut command = Command::new("git");
         command
@@ -1242,7 +1388,13 @@ mod tests {
         let path = directory.join("history.json");
         std::fs::write(&path, serde_json::to_vec(&[interrupted]).unwrap()).unwrap();
 
-        let loaded = read_history(&path).unwrap();
+        let mut active = ActiveCommands::default();
+        active.begin("1");
+        assert_eq!(
+            read_history(&path, Some(&active)).unwrap()[0].status,
+            "running"
+        );
+        let loaded = read_history(&path, None).unwrap();
 
         assert_eq!(loaded.len(), 1);
         assert_eq!(loaded[0].status, "interrupted");
