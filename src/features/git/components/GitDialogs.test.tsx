@@ -6,6 +6,7 @@ import {
   type GitBranchTarget,
   type GitIdentityInfo,
   type GitMergeDialogOptions,
+  type GitMergePreviewResult,
   type GitPreferences,
   type GitStatus,
 } from '../lib/ipc'
@@ -13,6 +14,7 @@ import { applyLocale, t } from '../i18n'
 import { useGit } from '../store/git'
 import { useWorkspace } from '../store/workspace'
 import { GitDialogs } from './GitDialogs'
+import { GitHistoryDialogs } from './GitHistoryDialogs'
 
 const branch = {
   name: 'release/next',
@@ -130,6 +132,123 @@ it('keeps Merge direction as a solid source-to-current arrow', async () => {
     )
   } finally {
     await restore()
+  }
+})
+
+it('keeps merge available in every preview state and only expands the conflict paths on request', async () => {
+  const read = vi
+    .spyOn(api, 'gitMergePreview')
+    .mockResolvedValue({ kind: 'conflicts', count: 24, paths: ['nested/file.txt', 'README.md'] })
+  const integrate = vi.fn(async () => true)
+  const { root, host, restore } = await mountMerge(integrate)
+  try {
+    expect(read).toHaveBeenCalledWith(
+      root,
+      expect.stringMatching(/^merge-preview:/),
+      'local',
+      branch.name,
+    )
+    const disclosure = host.querySelector<HTMLButtonElement>('[role="status"] button')!
+    expect(disclosure.textContent).toContain(t('git.mergePreview.conflicts', { count: 24 }))
+    expect(host.textContent).not.toContain('nested/file.txt')
+    disclosure.focus()
+    for (const expanded of [true, false, true]) {
+      await act(async () => disclosure.click())
+      expect(document.activeElement).toBe(disclosure)
+      expect(disclosure.getAttribute('aria-expanded')).toBe(String(expanded))
+      expect(host.textContent?.includes('nested/file.txt')).toBe(expanded)
+      expect(host.textContent?.includes('+22')).toBe(expanded)
+    }
+    expect(read).toHaveBeenCalledOnce()
+    expect(integrate).not.toHaveBeenCalled()
+    expect(host.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(false)
+  } finally {
+    await restore()
+  }
+})
+
+it('starts a merge immediately while its forecast is pending and cancels the abandoned read', async () => {
+  const preview = vi.spyOn(api, 'gitMergePreview').mockImplementation(() => new Promise(() => {}))
+  const cancel = vi.spyOn(api, 'gitCancelRead').mockResolvedValue(undefined)
+  let finish!: (ok: boolean) => void
+  const integrate = vi.fn(
+    () =>
+      new Promise<boolean>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const { host, close, restore } = await mountMerge(integrate)
+  try {
+    expect(host.textContent).toContain(t('git.mergePreview.checking'))
+    await act(async () => host.querySelector<HTMLButtonElement>('button[type=submit]')!.click())
+    expect(integrate).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith(preview.mock.calls[0][1])
+    await act(async () => finish(true))
+    expect(close).toHaveBeenCalledOnce()
+  } finally {
+    await restore()
+  }
+})
+
+it('uses the selected commit for history merge, forgets late predictions and never starts a preview for rebase', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  const host = document.createElement('div')
+  document.body.append(host)
+  const renderer = createRoot(host)
+  const cancel = vi.spyOn(api, 'gitCancelRead').mockResolvedValue(undefined)
+  let stale!: (p: GitMergePreviewResult) => void
+  const read = vi
+    .spyOn(api, 'gitMergePreview')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          stale = resolve
+        }),
+    )
+    .mockRejectedValueOnce(new Error('old Git'))
+    .mockImplementation(() => new Promise(() => {}))
+  const root = '/repo'
+  const render = async (sha: string, action: 'merge' | 'rebase' = 'merge') =>
+    act(async () =>
+      renderer.render(
+        <GitHistoryDialogs
+          dialog={{
+            root,
+            action,
+            head: 'b'.repeat(40),
+            branch: 'main',
+            commit: {
+              sha,
+              parents: [],
+              time: 0,
+              subject: 'merge',
+              author: 'User',
+              email: 'user@example.invalid',
+            },
+          }}
+          onClose={() => {}}
+          onChanged={() => {}}
+        />,
+      ),
+    )
+  try {
+    await render(branch.sha)
+    expect(read).toHaveBeenCalledWith(root, expect.any(String), 'commit', branch.sha)
+    await render('c'.repeat(40))
+    expect(cancel).toHaveBeenCalledWith(read.mock.calls[0][1])
+    await act(async () => stale({ kind: 'clean' }))
+    expect(host.textContent).toContain(t('git.mergePreview.unavailable'))
+    expect(host.textContent).not.toContain(t('git.mergePreview.clean'))
+    await render(branch.sha, 'rebase')
+    expect(read).toHaveBeenCalledTimes(2)
+    await render(branch.sha)
+    await act(async () => renderer.render(null))
+    expect(cancel).toHaveBeenCalledWith(read.mock.calls[2][1])
+  } finally {
+    await act(async () => renderer.unmount())
+    host.remove()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   }
 })
 

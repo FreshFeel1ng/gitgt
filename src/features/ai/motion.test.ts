@@ -3,10 +3,10 @@ import {
   markAiActivationPending,
   mascotHop,
   playAiActivation,
+  playAiFrameSweep,
   playMascotPoke,
   playMascotTravel,
   mascotTravel,
-  stopMascotTravel,
   mascotBounds,
 } from './motion'
 import { nextLook, selectCast } from './MascotCharacter'
@@ -72,6 +72,8 @@ it.each([true, false])(
       '<div data-ai-mascot-slot><button class="ai-mascot"></button></div><button class="ai-footer-entry"></button><div class="ai-bubble"><span class="ai-mascot"></span></div>'
     const footer = document.querySelector<HTMLElement>('.ai-mascot')!
     footer.getBoundingClientRect = () => new DOMRect(320, 500, 20, 20)
+    document.querySelector('.ai-footer-entry')!.getBoundingClientRect = () =>
+      new DOMRect(520, 466, 20, 20)
     document.querySelector('.ai-bubble .ai-mascot')!.getBoundingClientRect = () =>
       new DOMRect(180, 90, 20, 20)
     const done = vi.fn()
@@ -80,11 +82,19 @@ it.each([true, false])(
       finish = resolve
     })
     const original = HTMLElement.prototype.animate
-    HTMLElement.prototype.animate = () => ({ finished, cancel: vi.fn() }) as unknown as Animation
+    let path!: Keyframe[]
+    HTMLElement.prototype.animate = (frames) => {
+      path = frames as Keyframe[]
+      return { finished, cancel: vi.fn() } as unknown as Animation
+    }
     try {
       playMascotPoke(reverse, done)
       expect(document.querySelector<HTMLElement>('.ai-mascot-flight')!.style.left).toBe(
         reverse ? '190px' : '330px',
+      )
+      expect(path[0].transform).toContain('translate(-50%, -50%) translate(0px, 0px)')
+      expect(path.at(-1)?.transform).toContain(
+        reverse ? 'translate(140px, 410px)' : 'translate(200px, -34px)',
       )
       expect(done).not.toHaveBeenCalled()
       finish()
@@ -97,6 +107,25 @@ it.each([true, false])(
     }
   },
 )
+
+it.each([
+  [0, 400],
+  [320, 10],
+  [20, 20],
+])('keeps a steady horizontal pace and softens each landing from %i to %i', (from, to) => {
+  let previousScale = 1
+  for (const frame of mascotHop(from, to, false)) {
+    const [x, y, , scaleX, scaleY = scaleX] = String(frame.transform)
+      .match(/-?\d+(?:\.\d+)?(?:e-?\d+)?/g)!
+      .map(Number)
+    expect(x).toBeCloseTo(from + (to - from) * frame.offset!)
+    expect(y).toBeGreaterThanOrEqual(-25)
+    expect(y).toBeLessThanOrEqual(0)
+    expect(Math.abs(scaleY - previousScale)).toBeLessThan(0.1)
+    previousScale = scaleY
+  }
+  expect(previousScale).toBe(1)
+})
 
 it('uses the same landing position for walking and reverse exit and skips flights under reduced motion', () => {
   const frames = mascotHop(100, 40, false)
@@ -118,6 +147,41 @@ it('cancels the activation sweep when AI is switched off mid-animation', () => {
   expect(vi.getTimerCount()).toBe(0)
   expect(playAiActivation()).toBe(false)
 })
+
+it.each([false, true])(
+  'keeps only the latest sweep when a long press interrupts activation %s',
+  (activate) => {
+    vi.useFakeTimers()
+    markAiActivationPending(activate)
+    expect(activate ? playAiActivation() : playAiFrameSweep()).toBe(true)
+    vi.advanceTimersByTime(1100)
+    expect(playAiFrameSweep()).toBe(true)
+    expect(vi.getTimerCount()).toBe(1)
+    vi.advanceTimersByTime(1800)
+    expect(document.documentElement.dataset.aiFrameSweep).toBe('true')
+    vi.advanceTimersByTime(1100)
+    expect(document.documentElement.dataset.aiFrameSweep).toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  },
+)
+
+it.each(['system', 'app'])(
+  'skips both sweep triggers with reduced motion from the %s',
+  (source) => {
+    vi.useFakeTimers()
+    vi.stubGlobal('matchMedia', () => ({ matches: source === 'system' }))
+    try {
+      document.documentElement.dataset.reduceMotion = String(source === 'app')
+      markAiActivationPending(true)
+      expect(playAiActivation()).toBe(false)
+      expect(playAiFrameSweep()).toBe(false)
+      expect(document.documentElement.dataset.aiFrameSweep).toBeUndefined()
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  },
+)
 
 it('ignores a late flight completion after an explicit toggle or project switch', async () => {
   document.body.innerHTML =
@@ -164,20 +228,23 @@ it('joins interrupted movement and reverses the exit without snapping to a store
     transform: current,
     opacity: '0.8',
   } as CSSStyleDeclaration)
-  for (const mode of ['replay', 'leave', 'return'] as const) {
+  for (const mode of ['replay', 'leave', 'return', 'walk'] as const) {
     playMascotTravel(slot, 90, 23, mode)
     const keys = frames.at(-1)!
-    expect(keys[0]).toEqual({ transform: current, opacity: 0.8, offset: 0 })
+    expect(keys[0]).toMatchObject({ transform: current, opacity: 0.8, offset: 0 })
+    expect(keys[1].offset).toBeGreaterThanOrEqual(0.09)
     expect(keys.at(-1)?.offset).toBe(1)
     expect(keys.every((item, index) => !index || item.offset! > keys[index - 1].offset!)).toBe(true)
   }
   expect(frames[2].at(-1)?.opacity).toBe(0)
   expect(frames[3].at(-1)?.transform).toBe(slot.style.transform)
-  expect(cancel).toHaveBeenCalledTimes(3)
+  expect(cancel).toHaveBeenCalledTimes(4)
   finishes[0]()
   await Promise.resolve()
   expect(mascotTravel(slot)).toBeTruthy()
-  stopMascotTravel(slot)
+  document.documentElement.dataset.reduceMotion = 'true'
+  expect(playMascotTravel(slot, 23, 0, 'leave')).toBeUndefined()
+  expect(cancel).toHaveBeenCalledTimes(5)
   expect(mascotTravel(slot)).toBeUndefined()
 })
 

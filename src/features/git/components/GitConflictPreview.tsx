@@ -7,6 +7,8 @@ import { conflictContext, conflictDiff } from '../lib/conflictDiff'
 import { settingsButton } from './SettingsControls'
 export default function GitConflictPreview({
   navigate,
+  initialDirection,
+  onBoundary,
   data,
   refreshing,
   patch,
@@ -24,6 +26,8 @@ export default function GitConflictPreview({
   aiRunning,
 }: {
   navigate?: Ref<(direction: 1 | -1) => void>
+  initialDirection?: 1 | -1
+  onBoundary?: (direction: 1 | -1) => void
   data: Preview | null
   refreshing: boolean
   initialScrollTop?: number
@@ -44,6 +48,7 @@ export default function GitConflictPreview({
   const t = useT(),
     [running, setRunning] = useState(false)
   const rootNode = useRef<HTMLDivElement>(null),
+    entry = useRef(initialDirection),
     scrollPosition = useRef(initialScrollTop),
     pendingScroll = useRef<{
       top: number
@@ -56,6 +61,12 @@ export default function GitConflictPreview({
     location.current = null
   }
   useLayoutEffect(() => clearLocation, [data, focused])
+  const locate = (node: HTMLElement, header: HTMLElement) => {
+    clearLocation()
+    node.scrollTop += header.getBoundingClientRect().top - node.getBoundingClientRect().top
+    header.setAttribute('aria-current', 'location')
+    location.current = { header, top: node.scrollTop }
+  }
   useImperativeHandle(navigate, () => (direction) => {
     const node = rootNode.current
     if (!node || refreshing || data?.truncated) return
@@ -77,15 +88,15 @@ export default function GitConflictPreview({
       }
       index = direction === 1 ? low : low - 1
     }
-    clearLocation()
-    const header = headers[(index + headers.length) % headers.length]
-    node.scrollTop += header.getBoundingClientRect().top - top
-    header.setAttribute('aria-current', 'location')
-    location.current = { header, top: node.scrollTop }
+    if (onBoundary && (index < 0 || index >= headers.length)) return onBoundary(direction)
+    locate(node, headers[(index + headers.length) % headers.length])
   })
   useLayoutEffect(() => {
     const node = rootNode.current
-    if (!node || !data) return
+    if (!node || refreshing) return
+    const direction = entry.current
+    entry.current = undefined
+    if (!data) return
     const pending = pendingScroll.current
     let top = pending?.top ?? scrollPosition.current
     if (pending?.anchor && data.blocks.length === pending.anchor.remaining) {
@@ -99,11 +110,15 @@ export default function GitConflictPreview({
           node.getBoundingClientRect().top -
           pending.anchor.offset
     }
-    node.scrollTop = Math.max(0, top)
+    if (direction && data.blocks.length && !data.truncated) {
+      const index = direction === 1 ? 0 : data.blocks.length - 1
+      const header = node.querySelector<HTMLElement>(`[data-conflict-block="${index}"]`)
+      if (header) locate(node, header)
+    } else node.scrollTop = Math.max(0, top)
     scrollPosition.current = node.scrollTop
     onScrollPosition?.(node.scrollTop)
     pendingScroll.current = null
-  }, [data])
+  }, [data, refreshing])
   const selectionText = () => {
     const selection = window.getSelection()
     if (

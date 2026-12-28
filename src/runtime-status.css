@@ -15,6 +15,7 @@
     background: var(--c-panel);
     color: var(--c-fg);
     box-shadow: var(--elev-popup);
+    animation: surface-enter var(--dur) var(--ease-islands);
     pointer-events: none;
     overflow: hidden;
     isolation: isolate;
@@ -142,59 +143,65 @@ html[data-reduce-motion='true'] [data-memory] {
   border-radius: inherit;
   pointer-events: none;
   --frame-ink: var(--ai-motion-color, var(--c-accent));
+  --frame-second: var(--ai-motion-second, var(--c-accent));
+  --frame-duration: 2900ms;
 }
 :root[data-ai-frame-sweep] #app::before {
   padding: 3px;
   background: linear-gradient(
       108deg,
-      transparent 15%,
-      var(--frame-ink) 44%,
-      var(--ai-motion-second, var(--c-accent)) 56%,
-      color-mix(in srgb, var(--frame-ink) 45%, var(--c-fg)) 64%,
-      transparent 86%
+      transparent 22%,
+      color-mix(in srgb, var(--frame-ink) 32%, transparent) 37%,
+      var(--frame-ink) 47%,
+      color-mix(in srgb, var(--frame-second) 68%, var(--c-fg)) 51%,
+      var(--frame-second) 55%,
+      transparent 78%
     )
     0 0 / 250% 100% no-repeat;
   mask:
     linear-gradient(#000 0 0) content-box,
     linear-gradient(#000 0 0);
   mask-composite: exclude;
-  animation: ai-frame-trace 2900ms linear both;
+  animation: ai-frame-trace var(--frame-duration) linear both;
 }
 :root[data-ai-frame-sweep] #app::after,
 #app[data-operation-loading]::after {
   background:
-    radial-gradient(
-      ellipse at 2% 100%,
-      color-mix(in srgb, var(--frame-ink) 27%, transparent),
-      transparent 49%
-    ),
+    var(--frame-halo, none),
     linear-gradient(
-        110deg,
-        transparent 32%,
-        color-mix(in srgb, var(--frame-ink) 13%, transparent) 48%,
-        color-mix(in srgb, var(--ai-motion-second, var(--c-accent)) 14%, transparent) 53%,
-        transparent 67%
-      )
-      0 0 / 235% 100% no-repeat;
-  animation: ai-frame-wash 2900ms linear both;
+      108deg,
+      transparent 19%,
+      color-mix(in srgb, var(--frame-ink) 5%, transparent) 36%,
+      color-mix(in srgb, var(--frame-ink) 12%, transparent) 47%,
+      color-mix(in srgb, var(--frame-second) 14%, transparent) 52%,
+      color-mix(in srgb, var(--frame-second) 5%, transparent) 62%,
+      transparent 81%
+    );
 }
-:root:not([data-ai-frame-sweep]) #app[data-operation-loading]::after {
-  z-index: 199;
-  background: linear-gradient(
-    110deg,
-    transparent 32%,
-    color-mix(in srgb, var(--frame-ink) 13%, transparent) 48%,
-    color-mix(in srgb, var(--ai-motion-second, var(--c-accent)) 14%, transparent) 53%,
-    transparent 67%
+:root[data-ai-frame-sweep] #app::after {
+  --frame-halo: radial-gradient(
+    ellipse 44% 62% at 46% 100%,
+    color-mix(in srgb, var(--frame-ink) 22%, transparent),
+    transparent
   );
-  animation: operation-wash 2900ms linear infinite;
+  animation: ai-frame-wash var(--frame-duration) linear both;
+}
+#app[data-operation-loading]::after {
+  z-index: 199;
+  animation: operation-wash var(--frame-duration) linear infinite;
 }
 @keyframes operation-wash {
   from {
-    transform: translateX(-100%);
+    opacity: 0;
+    transform: translateX(-82%);
+  }
+  22%,
+  78% {
+    opacity: 0.92;
   }
   to {
-    transform: translateX(100%);
+    opacity: 0;
+    transform: translateX(82%);
   }
 }
 :root[data-scheme='light'] #app::after {
@@ -204,8 +211,8 @@ html[data-reduce-motion='true'] [data-memory] {
   mix-blend-mode: screen;
 }
 body:has(#app[data-runtime-visible='false']) .operation-toast svg,
-#app[data-runtime-visible='false']::after,
-#app[data-runtime-visible='false']::before {
+:root #app[data-runtime-visible='false']::after,
+:root #app[data-runtime-visible='false']::before {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
@@ -224,34 +231,43 @@ body:has(#app[data-runtime-visible='false']) .operation-toast svg,
     opacity: 0;
     background-position: 100% 0;
   }
-  14% {
-    opacity: 0.96;
+  7% {
+    opacity: 0.3;
   }
-  78% {
+  19% {
+    opacity: 0.92;
+  }
+  73% {
     opacity: 0.78;
+  }
+  94% {
+    opacity: 0.08;
   }
   100% {
     opacity: 0;
     background-position: 0 0;
   }
 }
+/* A 250% border gradient travels 150% of the viewport. Keep the glow on its crest. */
 @keyframes ai-frame-wash {
   0% {
     opacity: 0;
-    background-position:
-      0 0,
-      100% 0;
+    transform: translateX(-75%);
   }
-  16% {
-    opacity: 0.8;
+  7% {
+    opacity: 0.24;
+  }
+  20% {
+    opacity: 0.78;
   }
   75% {
-    opacity: 0.65;
+    opacity: 0.58;
+  }
+  94% {
+    opacity: 0.06;
   }
   100% {
     opacity: 0;
-    background-position:
-      0 0,
-      0 0;
+    transform: translateX(75%);
   }
 }

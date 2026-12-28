@@ -24,6 +24,7 @@ export function GitGraphFiles({
   onSelect,
   revision = null,
   parent = '',
+  readOnly = false,
 }: {
   files: GitFile[]
   tree: boolean
@@ -31,6 +32,7 @@ export function GitGraphFiles({
   onSelect: (path: string) => void
   revision?: string | null
   parent?: string
+  readOnly?: boolean
 }) {
   const aiEnabled = useAiAvailable()
   const [multi, setMulti] = useState<string[]>([])
@@ -107,7 +109,11 @@ export function GitGraphFiles({
                     toggle(row.path)
                     return
                   }
-                  if (aiEnabled && (event.metaKey || event.ctrlKey || event.shiftKey)) {
+                  if (
+                    !readOnly &&
+                    aiEnabled &&
+                    (event.metaKey || event.ctrlKey || event.shiftKey)
+                  ) {
                     const result = selectListedRows(
                       visiblePaths,
                       selectedPaths,
@@ -128,7 +134,7 @@ export function GitGraphFiles({
                 }}
                 onContextMenu={(event) => {
                   event.preventDefault()
-                  if (row.file) {
+                  if (row.file && !readOnly) {
                     if (!selectedSet.has(row.path)) {
                       setMulti([])
                       anchor.current = row.path

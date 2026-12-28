@@ -160,13 +160,16 @@ fn revision(
     limit: usize,
     cancel: &AtomicBool,
 ) -> AppResult<Option<Vec<u8>>> {
-    let object = format!("{revision}:{rel}");
-    let size = match bounded(
-        root,
-        &strings(&["cat-file", "-s", &object]),
-        1024,
-        Some(cancel),
-    ) {
+    read_revision(&format!("{revision}:{rel}"), limit, |args, cap| {
+        bounded(root, &strings(args), cap, Some(cancel))
+    })
+}
+
+pub(super) fn object_size(
+    object: &str,
+    read: impl Fn(&[&str], usize) -> AppResult<Vec<u8>>,
+) -> AppResult<Option<usize>> {
+    let size = match read(&["cat-file", "-s", object], 1024) {
         Ok(bytes) => String::from_utf8_lossy(&bytes)
             .trim()
             .parse::<usize>()
@@ -181,16 +184,63 @@ fn revision(
         }
         Err(error) => return Err(error),
     };
+    Ok(Some(size))
+}
+
+pub(super) fn read_revision(
+    object: &str,
+    limit: usize,
+    read: impl Fn(&[&str], usize) -> AppResult<Vec<u8>>,
+) -> AppResult<Option<Vec<u8>>> {
+    let Some(size) = object_size(object, &read)? else {
+        return Ok(None);
+    };
     if size > limit {
         return Ok(Some(vec![0; limit + 1]));
     }
-    bounded(
-        root,
-        &strings(&["cat-file", "blob", &object]),
-        limit + 1,
-        Some(cancel),
-    )
-    .map(Some)
+    read(&["cat-file", "blob", object], limit + 1).map(Some)
+}
+
+pub(super) fn worktree_image(
+    absolute: &std::path::Path,
+    limit: usize,
+) -> AppResult<Option<Vec<u8>>> {
+    match fs::symlink_metadata(absolute) {
+        Ok(metadata) if metadata.is_file() => {
+            let mut bytes = Vec::new();
+            fs::File::open(absolute)?
+                .take((limit + 1) as u64)
+                .read_to_end(&mut bytes)?;
+            Ok(Some(bytes))
+        }
+        Ok(_) => Err(AppError::c("git.invalidQuery")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(AppError::io(absolute, error)),
+    }
+}
+
+pub(super) fn image_kind(rel: &str, limit: usize) -> AppResult<&'static str> {
+    if !(1024..=8 * 1024 * 1024).contains(&limit) {
+        return Err(AppError::c("git.invalidQuery"));
+    }
+    mime(rel).ok_or_else(|| AppError::c("git.invalidQuery"))
+}
+
+pub(super) fn image_pair(
+    kind: &str,
+    limit: usize,
+    before: Option<Vec<u8>>,
+    after: Option<Vec<u8>>,
+    cancel: &AtomicBool,
+) -> AppResult<ImageComparison> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(AppError::c("git.readCancelled"));
+    }
+    Ok(ImageComparison {
+        mime: kind.into(),
+        before: side(before, kind, limit),
+        after: side(after, kind, limit),
+    })
 }
 #[tauri::command(async)]
 pub fn git_image_comparison(
@@ -204,10 +254,7 @@ pub fn git_image_comparison(
     staged: Option<bool>,
     limit: usize,
 ) -> AppResult<ImageComparison> {
-    if !(1024..=8 * 1024 * 1024).contains(&limit) {
-        return Err(AppError::c("git.invalidQuery"));
-    }
-    let kind = mime(&rel).ok_or_else(|| AppError::c("git.invalidQuery"))?;
+    let kind = image_kind(&rel, limit)?;
     let path = state.authorize_window(window.label(), &root)?;
     let absolute = crate::state::resolve_in_root(&path, &rel)?;
     crate::state::assert_inside(&path, &absolute)?;
@@ -238,28 +285,10 @@ pub fn git_image_comparison(
             limit,
             &guard.job.cancel,
         )?;
-        let after = match fs::symlink_metadata(&absolute) {
-            Ok(metadata) if metadata.is_file() => {
-                let mut bytes = Vec::new();
-                fs::File::open(&absolute)?
-                    .take((limit + 1) as u64)
-                    .read_to_end(&mut bytes)?;
-                Some(bytes)
-            }
-            Ok(_) => return Err(AppError::c("git.invalidQuery")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(AppError::io(&absolute, error)),
-        };
+        let after = worktree_image(&absolute, limit)?;
         (before, after)
     };
-    if guard.job.cancel.load(Ordering::Relaxed) {
-        return Err(AppError::c("git.readCancelled"));
-    }
-    Ok(ImageComparison {
-        mime: kind.into(),
-        before: side(before, kind, limit),
-        after: side(after, kind, limit),
-    })
+    image_pair(kind, limit, before, after, &guard.job.cancel)
 }
 #[tauri::command]
 pub fn git_avatar_url(email: String) -> AppResult<String> {

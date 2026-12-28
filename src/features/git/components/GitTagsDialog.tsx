@@ -1,3 +1,4 @@
+import { useGitComparison } from './useGitComparison'
 import { VirtualList } from './VirtualList'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { api, errorCode, type GitTag, type GitRemote } from '../lib/ipc'
@@ -52,6 +53,7 @@ export function GitTagsDialog({
     GitDialog,
     { kind: 'deleteTag' }
   > | null>(null)
+  const comparison = useGitComparison(root)
   const [tab, setTab] = useState<'add' | 'remove'>(browse ? 'remove' : 'add'),
     [name, setName] = useState(''),
     [target, setTarget] = useState(initialTarget ?? head),
@@ -162,7 +164,7 @@ export function GitTagsDialog({
       }
     }
   }, [root, search, sourceFilter, tab, reload])
-  const nested = cleanup || picker || !!deleteDialog
+  const nested = cleanup || picker || !!deleteDialog || !!comparison.dialog
   const dismiss = useDialogDismiss(onClose, locked || nested)
   const changed = () => {
     setReload((value) => value + 1)
@@ -296,6 +298,9 @@ export function GitTagsDialog({
           label: t('git.tags.copyName'),
           onClick: () => void copyText(menu.tag.name, t('git.tags.copyName')),
         },
+        ...(menu.tag.kind === 'local' && menu.tag.commit
+          ? [comparison.working({ kind: 'tag', name: menu.tag.name })]
+          : []),
         {
           label: t('git.graph.checkout'),
           disabled: locked || !menu.tag.commit,
@@ -708,6 +713,7 @@ export function GitTagsDialog({
           }}
         />
       ) : null}
+      {comparison.dialog}
       {menu ? <ContextMenu {...menu} items={items} onClose={() => setMenu(null)} /> : null}
     </div>
   )

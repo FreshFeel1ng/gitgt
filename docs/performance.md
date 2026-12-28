@@ -11,8 +11,12 @@ Closed Git pickers skip option construction. Project and select navigation updat
 MeiMei loads only the current locale’s phrase bank on demand. Download progress reuses the updater’s existing progress events and does not start a timer or reload the character. The AI dialog caches theme colors across stream frames. Agent discovery, context collection and
 execution run on blocking workers. On macOS, repeated lookups reuse the login environment until
 redetection, including known missing keys. The first stream chunk paints without a typing delay.
+For short plain-text additions the first grapheme appears immediately, followed by at most four
+frame-aligned updates. New text cancels the previous reveal. WebViews without grapheme segmentation
+display the entire addition immediately. Result fades apply to the history container once and do
+not replay on virtualized rows or when appending a code search page.
 Successful conversation turns return the bounded display history with the reply, avoiding a second
-disk read on the sending path. The operation wash translates one gradient layer. Native hide and focus loss pause recurring motion
+disk read on the sending path. The activation glow and operation wash reuse a single translated layer. Only the masked frame animates its background position. An idle activation skips the layout read used to restart a running sweep. Native hide and focus loss pause recurring motion
 and memory sampling. The waiting clock runs only while visible before the first text arrives.
 Hidden or closed conversations coalesce incoming chunks without scheduling paint frames. The native
 request may complete while the view is closed, and reopening uses its latest result.
@@ -97,6 +101,29 @@ the animation. Pointer presses hold a moving target during click recognition. No
 state updates or layout reads are needed for footer travel.
 
 ## History graph drawing
+
+Pressing Enter, clicking Search or requesting a page starts a bounded, cancellable code search.
+Typing, picking a previous query, normal search and background refresh never start a code scan.
+Keep the displayed rows visible while a replacement loads. Pages contain up to 10 matches and the
+view keeps at most three pages. Input, pattern mode, filter or repository changes invalidate stale
+reads. Cancel and disposal release the pending job. A rare match can require scanning extensive
+history even when the result page is small. Release the five most recent code queries with the view.
+
+Cancellation may arrive before an asynchronous Git read registers. Keep at most 128 such UUIDs
+across windows, keyed by window and request. Consume them on registration and prune expired
+entries on access after the read timeout, without a background timer.
+
+Read-only comparisons load 100 file rows per page. Changing endpoints, swapping or refreshing
+resets the cursor. Paging checks the snapshot, and the selected file alone requests its text or
+image preview. Sidebar tracking reads wait for deliberate hover or activation and use 50-row pages.
+Closing a preview cancels its outstanding read.
+
+Merge estimates run only while an explicit Merge dialog needs them. A bounded local job checks
+the two committed tips. When a merge calculation is necessary, Git writes temporary objects to
+an isolated directory and reads existing objects from the repository. Keep only the conflict count
+and first 20 paths for display. Cancel obsolete reads on close, target change or app exit. Dispose
+temporary objects after the job, including failure and cancellation. On startup, collect leftovers
+from an interrupted run before windows can create new previews and remove them off the UI thread.
 
 Deduplicate working changes by path in one ordered pass, retaining the first status entry.
 Build the ref-name search index only for nonempty searches. Skip the layout seed walk when even

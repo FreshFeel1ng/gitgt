@@ -16,6 +16,7 @@ import { orderBranchesForDisplay } from '../lib/branchOrder'
 /** A searchable, cursor-paged branch list. Only scrolling requests subsequent pages. */
 export function BranchMenu({
   root,
+  inactive,
   remoteOnly = false,
   onClose: close,
   onPick,
@@ -24,6 +25,7 @@ export function BranchMenu({
   actions,
 }: {
   root: string
+  inactive?: boolean
   remoteOnly?: boolean
   onClose: () => void
   onPick: (branch: GitBranch, skipConfirmation?: boolean) => void
@@ -161,6 +163,7 @@ export function BranchMenu({
       onMouseDown={(event) => dismissOnBackdrop(event, dismiss)}
     >
       <div
+        inert={inactive || undefined}
         ref={dialogRef}
         role="dialog"
         data-git-dialog

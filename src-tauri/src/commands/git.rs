@@ -1609,6 +1609,55 @@ fn read_diff_full_with_mode_cancel(
     })
 }
 
+/// --no-index reports an ordinary difference with exit 1. A historical version of
+/// a now-untracked file can be piped in without writing a temporary blob or index.
+pub(super) fn read_untracked_patch(
+    root: &str,
+    rel: &str,
+    previous: Option<Vec<u8>>,
+    reverse: bool,
+    cap: usize,
+    cancel: &AtomicBool,
+) -> AppResult<Vec<u8>> {
+    let file = format!("./{rel}");
+    let old = if previous.is_some() { "-" } else { "/dev/null" };
+    let (from, to) = if reverse {
+        (file.as_str(), old)
+    } else {
+        (old, file.as_str())
+    };
+    let (ok, bytes, error, _) = run_command_with_deadline_inner(
+        &mut super::git_graph::local_git(root),
+        root,
+        &[
+            "--literal-pathspecs",
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-index",
+            "-U3",
+            "--",
+            from,
+            to,
+        ],
+        READ_TIMEOUT,
+        "git.readTimeout",
+        Some(cap + 1),
+        Some(cancel),
+        false,
+        previous,
+    )?;
+    if !ok && !bytes.starts_with(b"diff --git ") {
+        return Err(if error.trim().is_empty() {
+            AppError::c("git.readFailed")
+        } else {
+            AppError::new(error)
+        });
+    }
+    Ok(bytes)
+}
+
 #[tauri::command(async)]
 pub fn git_stage(state: State<'_, AppState>, root: String, paths: Vec<String>) -> AppResult<()> {
     let _write = crate::state::begin_git_write()?;

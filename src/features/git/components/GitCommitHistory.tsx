@@ -22,6 +22,7 @@ const EMPTY_MESSAGES: string[] = []
 export function GitCommitHistory({
   root,
   kind = 'commit',
+  recentQueries,
   x,
   y,
   anchor,
@@ -30,6 +31,7 @@ export function GitCommitHistory({
 }: {
   root: string
   kind?: 'commit' | 'search'
+  recentQueries?: string[]
   x: number
   y: number
   anchor?: HTMLElement
@@ -83,7 +85,7 @@ export function GitCommitHistory({
   const recentSearches = useSettings((state) => state.gitRecentSearches)
   const recent = (
     kind === 'search'
-      ? recentSearches
+      ? (recentQueries ?? recentSearches)
       : recentCommitMessages(history?.messages ?? [], templates, history?.limit ?? limits.recent)
   ).filter(matches)
   const orderedCommon = useMemo(

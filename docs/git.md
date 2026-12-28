@@ -90,6 +90,13 @@ Destructive discard/reset/delete operations show their consequence and require c
 
 ## Integration command behavior
 
+The branch and history Merge dialogs start a nonblocking estimate for the committed HEAD and source.
+It excludes working changes and does not run for Pull or Rebase. Report already included, fast-forward,
+clean merge, incompatible fast-forward-only policy, likely conflicts or unavailable. Expand the total
+number of conflicting files to see the first 20 paths. A missing capability, unsupported merge
+configuration, error or timeout leaves the estimate unavailable. The user can merge immediately.
+Only the real operation decides the outcome.
+
 Fetch and Pull are separate actions. Fetch updates the selected remote's tracking refs and optional
 configured caches; it does not integrate into the worktree. Pull invokes Git's native Pull against the
 selected upstream, preserving ahead-and-behind histories and the effective project/global rebase,
@@ -306,8 +313,8 @@ When a failed command leaves an active operation and status has no unresolved co
 
 The sidebar branch list contains only local branches and follows Git's returned order; it does not
 move the current branch or worktree-used branches ahead of other rows. Their existing emphasis and
-yellow worktree icon remain. A single click locates the branch's latest
-commit in history; a double click checks out directly. Its local-branch context-menu Checkout also
+yellow worktree icon remain. Clicking the branch name locates its latest commit in history.
+Double-clicking the name checks out directly. Its local-branch context-menu Checkout also
 executes directly, without a confirmation dialog. This exception applies only to the sidebar local
 list; native validation and safe-switch refusal remain. The sidebar has no search input. The status-bar
 branch name and “All branches” sidebar row open the same shared searchable local/remote dialog,
@@ -325,9 +332,29 @@ is reachable; genuinely missing targets keep the filters. Legacy branch-list IDs
 commit ID through a cancellable validated local-ref read. A cancellable native streaming locator uses that exact
 query and order to load the target page without retaining older pages. Remaining filter exclusions
 are removed only after an all-source lookup proves the requested target exists. No navigation checks out a branch.
-History search includes a one-click clear action and a common-search menu with search/add/edit/delete.
+Normal history search includes a one-click clear action and a common-search menu with search/add/edit/delete.
 Saved searches are separate from commit messages and bounded to 20 unique, single-line entries of
 512 UTF-8 bytes each; typing does not continually write search history.
+
+In both history search modes, the leading icon shows progress while previous results stay visible.
+In code mode, picking a saved or recent search fills the field without running it. Press Enter or
+click Search to the left of the history button to find commits where the number of occurrences
+of a literal changes in a file (`git log -S`). Toggle `.*` to match added or deleted lines with a
+Git regular expression (`-G`). Searching follows the active branch and remote scope and returns
+the newest matches first. The two modes share saved searches.
+The current view keeps its last five code queries in memory, separate from normal search history.
+Use the results footer to page or cancel. Escape in the input also stops an active read.
+
+### Read-only comparisons
+
+Select any two commits with Command or Ctrl and choose Compare selected commits from the context menu.
+This works with AI off and leaves AI multi-selection available when enabled. Commit, branch, tag and
+working-tree comparisons share a separate dialog. Change either endpoint, swap sides or refresh to
+read the pair again. For two revisions, click either count to inspect the commits unique to that side.
+The file list compares the endpoint contents directly and shows up to 100 paths per page. Review
+unified or split text and supported images. Renames appear as a deletion and an addition. Working-tree
+comparisons list untracked, nonignored paths separately and count added or removed lines only for
+tracked files. Comparing leaves refs, working files and staging unchanged.
 
 “Remote” uses a repository glyph and the existing validated native remote-opening action.
 Git hosting services are not guessed from a generic external-link icon or fetched artwork.
@@ -471,8 +498,17 @@ the list scrolls within its dialog rather than stretching the parent.
 
 ## Current staging, history and workspace behavior
 
-Local branches carry ahead/behind counts from actual upstream tracking. The active visible/focused
-project refreshes branch tracking at its configured interval, at least every three minutes when status
+The history graph's ahead/behind counts are informational. In the sidebar, hover briefly over a count,
+click it or activate it by keyboard to see commits unique to the local branch (↑) or its configured
+upstream (↓), 50 at a time. A hover preview closes when the pointer leaves both the counts and
+the menu. Click or keyboard activation gives the menu focus.
+The preview reads locally available refs on demand. It never fetches or checks out a branch.
+Closing it cancels a pending read. A change to either tip or the upstream mapping invalidates
+further pages. Retry starts a fresh preview. Selecting a commit uses the shared history locator
+and respects locked filters.
+
+The active visible/focused project refreshes branch tracking at its configured interval,
+at least every three minutes when status
 refresh is disabled; switching projects or branches refreshes immediately. With background fetch enabled, foreground activity and the active schedule fetch no more often than every 15 minutes so tracking counts can reflect server changes. This optional fetch is quiet: it does not mark the whole workspace busy or disable controls while waiting on the remote. Explicit toolbar Fetch keeps progress active through the required ref refresh, but skips a working-tree status read because Fetch does not change files; its history refresh starts only after fresh refs are available. Pull refreshes status and refs in parallel; the toolbar Pull dialog, graph quick action and sidebar branch action share the same post-Pull path. After success it explicitly locates the refreshed HEAD once both snapshots settle, including when status already changed during the operation or an older read was in flight. Forced status/reference reads drain a late-arriving refresh request before returning. The followed HEAD lands immediately below the sticky graph header without a smooth-scroll transition. History defaults to all refs,
 remotes and tags. A project or worktree without a user-saved date order opens newest-first and locates the active tip (current HEAD
 in All/Current scope); a user-selected per-repository order is preserved. Filter and independent staging/change list-tree choices persist as bounded per-repository
@@ -790,9 +826,14 @@ Keep both appends incoming content after current content. In rebase, the labels 
 (target branch) and stage 3 (replayed commit) semantics.
 
 In Conflict resolution and Unified, the status row counts unresolved blocks in the selected text file.
-Previous and Next cycle through the rendered block headers. With one remaining block a single Locate
-button takes their place. Manual scrolling resets the navigation origin. A jump keeps focus, collapsed
-context and Git state intact. Unavailable, truncated and resolved previews have no block controls.
+Previous and Next follow block order, then cycle through unmerged files in Git status order.
+Only files matching the current filter participate. Next enters the first block of the next file.
+Previous enters the last block of the previous file.
+If a file has no previewable block, navigation stops at its file controls. Another click moves on.
+With one visible unmerged file, navigation wraps between blocks. Show Locate for a single block and hide
+navigation if there are none.
+Manual scrolling resets the navigation origin. In-file jumps preserve focus and expanded context.
+Navigation reads only the selected file on demand and never edits files or stages changes.
 
 ## Language and copy contract
 
@@ -962,9 +1003,10 @@ must not make the full revision query fail and hide HEAD. Source selection compo
 
 Single clicks in branch/tag browsers locate the commit and keep the browser open. Embedded selection
 checkboxes keep their separate selection behavior. Double-click/context checkout retains confirmation
-and closes after success, except the established direct sidebar-local checkout. Search-result click
-and its first context action Jump clear the search and reveal global history. Five distinct recent
-searches, case-insensitively deduplicated, precede saved searches; typing does not persist every key.
+and closes after success, except the established direct sidebar-local checkout. In normal and code
+search, clicking a result selects its details. With filters unlocked, double-click clears the input,
+returns to normal history and locates the commit by SHA. Locked filters preserve the search.
+Five distinct recent normal searches, deduplicated without regard to case, precede saved searches.
 In repository and branch result lists, Left opens the active row's context menu. For a menu opened this
 way, Left or Right dismisses the menu and returns focus to the list; Up and Down continue to navigate
 menu actions. Mouse-opened menus retain their existing arrow-key behavior.

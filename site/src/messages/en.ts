@@ -1,22 +1,21 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Chat per worktree and pick models by task. The optional AI assistant asks before each write. Tab accepts drafts based on staged changes first. Review risks, compare branches and resolve conflicts. Double-click MeiMei to refresh and fetch.',
+    'Chat per worktree and pick models by task. The optional AI assistant asks before each write. Tab accepts drafts based on staged changes first. Review risks, compare branches and resolve conflicts. Chat and border effects respect reduced motion. Double-click MeiMei to refresh and fetch.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
-    'A small native shell uses system WebView and Git. Git views load on demand, resize updates are batched per frame, lists are virtualized, and reads are cancellable and bounded. Inactive projects release heavy data while Git writes finish safely. Image comparisons skip the extra text diff.',
+    'System WebView and Git, on-demand views, frame-batched resizing, virtual lists and bounded, cancellable reads. Idle projects release data while writes finish. Images skip text diffs.',
   冲突处理: 'Resolve with context',
   冲突处理说明:
-    'See the remaining conflict count in the file preview. Jump to the previous or next block and keep current, incoming or both. Rewrites skip hooks once. New commits run them by default. Retry manually if a hook blocks the commit.',
+    'Preview likely merge conflicts. See counts per file, jump across files and keep current, incoming or both. Rewrites skip hooks once. New commits run them by default. Retry blocked commits.',
   个性外观: 'Make it yours',
   个性外观说明:
     '21 local palettes, light/dark themes and a refined UI with aligned controls and smooth navigation. Separate interface/diff fonts and eight languages.',
   软件用途: 'What is GitGT for?',
   软件用途说明:
-    'A graphical Git client for repositories, branches, commits, diffs and worktrees. Push renamed branches under their new names.',
+    'Compare commits, branches, tags and the working tree in a read-only view. Push renamed branches under their new names.',
   需要安装Git: 'Do I need to install Git?',
-  需要安装Git说明:
-    'Yes. GitGT uses system Git. An existing working installation is sufficient. Git LFS is optional.',
+  需要安装Git说明: 'Yes. Your system Git is enough. Git LFS is optional.',
   文件类型图标: 'Recognize file types',
   文件类型图标说明:
     'Distinct icons for source, configuration, documents, images and archives, with a clear fallback for unknown files.',
@@ -95,7 +94,7 @@ export const catalog = {
     'Two rows of tabs keep projects organized. Reorder, move between groups or open a separate window.',
   暂存与历史: 'Changes and history',
   暂存历史说明:
-    'Stage hunks or selected lines in unified and side-by-side diffs, highlight changes in Blame, and follow renamed files. The graph keeps real parent links in stable lanes, with aligned straight groups and short curves for clear, uniform transitions. Lock filters and choose from three densities. Use the system copy shortcut on selected history rows to copy commit information.',
+    'Hover over sidebar ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or the Search button. Stage hunks or lines in unified or split diffs. Blame highlights changes. Follow renames, copy commit details and lock filters. Three graph densities keep parent links aligned in stable lanes.',
   并行工作区: 'Parallel worktrees',
   并行工作区说明:
     'Keep parallel worktrees and reopen closed tabs. Optional Git-flow and installed Git LFS tools load only when opened.',

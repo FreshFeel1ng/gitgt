@@ -1,3 +1,4 @@
+import { useGitComparison } from './useGitComparison'
 import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import {
@@ -73,6 +74,7 @@ export function GitRepositoryDialog({
   const locale = useLocale()
   const t = useT(),
     busy = useGit((state) => Boolean(state.busy))
+  const comparison = useGitComparison(root)
   const [pushSnapshot, setSnapshot] = useState<GitRepositoryRefs | null>(null),
     [remote, setRemote] = useState(''),
     [pushLoading, setLoading] = useState(true),
@@ -294,7 +296,7 @@ export function GitRepositoryDialog({
     if (list.current) list.current.scrollTop = 0
     setViewport((current) => ({ ...current, top: 0 }))
   }, [search, tab, refFilter])
-  const nested = cleanup || !!branchWorkflow
+  const nested = cleanup || !!branchWorkflow || !!comparison.dialog
   const dismiss = useDialogDismiss(onClose, locked || nested)
   useLayoutEffect(() => {
     const dropped = branchPages.removed - previousRemoved.current
@@ -1128,6 +1130,11 @@ export function GitRepositoryDialog({
                   },
                   showFetch: true,
                   showPull: true,
+                  comparisons: comparison.branchItems(
+                    menu.branch,
+                    snapshot?.current,
+                    snapshot?.head,
+                  ),
                   onJump: (branch) => void locate(branch),
                   onCheckout: (branch) => void switchBranch(branch),
                   onCheckoutAs: (branch) => openBranchWorkflow('checkoutAs', branch),
@@ -1173,6 +1180,7 @@ export function GitRepositoryDialog({
           />
         </Suspense>
       ) : null}
+      {comparison.dialog}
       {branchWorkflow ? (
         <GitDialogs
           dialog={branchWorkflow}

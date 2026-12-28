@@ -106,7 +106,9 @@ export function GitFilesPage({ root }: { root: string }) {
     [search, setSearch] = useState(saved?.search ?? ''),
     [width, setWidth] = useState(saved?.width ?? 0.42),
     [upper, setUpper] = useState(saved?.upper ?? 0.48)
-  const [chosen, setChosen] = useState<{ file: GitFile; staged: boolean } | null>(null),
+  const [chosen, setChosen] = useState<{ file: GitFile; staged: boolean; entry?: 1 | -1 } | null>(
+      null,
+    ),
     [selection, setSelection] = useState<Selection>(
       saved?.selection ?? { staged: false, paths: [], anchor: '' },
     )
@@ -336,6 +338,12 @@ export function GitFilesPage({ root }: { root: string }) {
     [status?.conflicts],
   )
   const selectedConflict = status?.conflicts.find((file) => file.path === chosen?.file.path)
+  const conflictFiles = useMemo(() => {
+    const files = status?.conflicts ?? []
+    const term = search.toLowerCase()
+    return term ? files.filter((file) => file.path.toLowerCase().includes(term)) : files
+  }, [status?.conflicts, search])
+  const crossFile = conflictFiles.some((file) => file !== selectedConflict)
   const [conflictView, setConflictView] = useState<{
     path: string
     mode: 'conflict' | typeof view
@@ -612,6 +620,20 @@ export function GitFilesPage({ root }: { root: string }) {
   const rebasing = status?.operation?.kind === 'rebase'
   const currentSideLabel = t(rebasing ? 'git.resolveRebaseTarget' : 'git.resolveCurrent'),
     incomingSideLabel = t(rebasing ? 'git.resolveRebaseCommit' : 'git.resolveIncoming')
+  const moveConflictFile = (direction: 1 | -1) => {
+    if (!selectedConflict || !crossFile) return
+    const index = conflictFiles.indexOf(selectedConflict)
+    const count = conflictFiles.length
+    const file =
+      conflictFiles[
+        index < 0 ? (direction === 1 ? 0 : count - 1) : (index + direction + count) % count
+      ]
+    const staged = conflictIntent.has(file.path)
+    setChosen({ file, staged, entry: direction })
+    setSelection({ staged, paths: [file.path], anchor: file.path })
+    setConflictView({ path: file.path, mode: activeView })
+  }
+  const jumpPending = conflictPreview.refreshing || loadedPreview !== previewKey
   const conflictJump = (
     direction: -1 | 1,
     label: string,
@@ -619,11 +641,15 @@ export function GitFilesPage({ root }: { root: string }) {
   ) => (
     <button
       type="button"
-      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg hover:bg-hover disabled:opacity-40"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg hover:bg-hover aria-disabled:opacity-40"
       aria-label={label}
       data-tip={label}
-      disabled={conflictPreview.refreshing || loadedPreview !== previewKey}
-      onClick={() => navigateConflict.current?.(direction)}
+      aria-disabled={jumpPending}
+      onClick={() => {
+        if (jumpPending) return
+        if (remaining) navigateConflict.current?.(direction)
+        else moveConflictFile(direction)
+      }}
     >
       <Icon name={icon} size={15} />
     </button>
@@ -1134,6 +1160,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 </div>
                 <GitStatusFiles
                   files={staged}
+                  reveal={chosen?.entry && chosen.staged ? chosen.file.path : undefined}
                   initialScrollTop={saved?.stagedScroll}
                   onScrollPosition={(top) => {
                     scrollPosition.current.staged = top
@@ -1233,6 +1260,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 </div>
                 <GitStatusFiles
                   files={changes}
+                  reveal={chosen?.entry && !chosen.staged ? chosen.file.path : undefined}
                   initialScrollTop={saved?.changesScroll}
                   onScrollPosition={(top) => {
                     scrollPosition.current.changes = top
@@ -1279,12 +1307,13 @@ export function GitFilesPage({ root }: { root: string }) {
                     hideLabel
                     value={activeView}
                     onPick={(value) => {
-                      if (selectedConflict)
+                      if (selectedConflict) {
+                        if (chosen?.entry) setChosen({ file: chosen.file, staged: chosen.staged })
                         setConflictView({
                           path: selectedConflict.path,
                           mode: value as typeof activeView,
                         })
-                      else setView(value as typeof view)
+                      } else setView(value as typeof view)
                     }}
                     options={[
                       ...(selectedConflict
@@ -1311,9 +1340,10 @@ export function GitFilesPage({ root }: { root: string }) {
                           )}
                     </span>
                     {blockView &&
+                      !crossFile &&
                       remaining === 1 &&
                       conflictJump(1, t('定位未解决的冲突'), 'locate')}
-                    {blockView && remaining > 1 && (
+                    {blockView && (crossFile || remaining > 1) && (
                       <div className="flex shrink-0 items-center gap-1">
                         {conflictJump(-1, t('上一个未解决的冲突'), 'arrow-up')}
                         {conflictJump(1, t('下一个未解决的冲突'), 'arrow-down')}
@@ -1383,6 +1413,8 @@ export function GitFilesPage({ root }: { root: string }) {
                 <Suspense fallback={<span>{t('diff.loading')}</span>}>
                   <GitConflictPreview
                     navigate={navigateConflict}
+                    initialDirection={chosen.entry}
+                    onBoundary={crossFile ? moveConflictFile : undefined}
                     onAiResolve={aiEnabled ? (id) => aiResolve([chosen.file.path], id) : undefined}
                     aiLabel={aiT('AI 处理')}
                     aiRunning={conflictAiRunning}

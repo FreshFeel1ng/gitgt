@@ -11,6 +11,7 @@ import { Checkbox } from './Checkbox'
 import { reportGitError } from '../lib/gitErrors'
 import { SettingsChoices, settingsInput as field } from './SettingsControls'
 import { GitStashBrowser } from './GitStashBrowser'
+import { GitMergePreview } from './GitMergePreview'
 import { dismissOnBackdrop } from './dialogBackdrop'
 import { EmphasizedText } from './EmphasizedText'
 import { GitDestructiveList } from './GitDestructiveList'
@@ -656,6 +657,9 @@ function GitDialogForm({
                   </p>
                   {dialog.kind === 'merge' ? (
                     <div className="space-y-2">
+                      {!locked && (
+                        <GitMergePreview root={dialog.root} kind={branch.kind} name={branch.name} />
+                      )}
                       <label className="flex cursor-pointer items-start gap-2 text-sm text-fg">
                         <Checkbox
                           label={t('git.settings.mergeAutoCommit')}

@@ -731,6 +731,8 @@ it('keeps branch deletion in its own context-menu section and protects the curre
       t('git.checkoutBranch'),
       t('git.checkoutAs'),
       t('git.copyBranchName'),
+      t('git.compare.current'),
+      t('git.compare.working'),
       t('git.renameBranch'),
       t('git.mergeBranch'),
       t('git.rebaseBranch'),

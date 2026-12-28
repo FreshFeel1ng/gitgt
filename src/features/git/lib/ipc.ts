@@ -141,6 +141,9 @@ export type GitCommitOptions = {
 }
 export type GitBranchTarget = { name: string; kind: 'local' | 'remote' }
 export type GitMergeDialogOptions = { commit: boolean; log: boolean }
+export type GitMergePreviewResult =
+  | { kind: 'included' | 'fastForward' | 'fastForwardOnly' | 'clean' | 'unavailable' }
+  | { kind: 'conflicts'; count: number; paths: string[] }
 export type GitGraphRef = {
   name: string
   kind: 'local' | 'remote' | 'tag' | 'remote-tag'
@@ -156,6 +159,13 @@ export type GitGraphCommit = {
   author: string
   email: string
   time: number
+}
+export type GitTrackingDirection = 'ahead' | 'behind'
+export type GitTrackingPage = {
+  upstream: string
+  snapshot: string
+  commits: Pick<GitGraphCommit, 'sha' | 'author' | 'time' | 'subject'>[]
+  hasMore: boolean
 }
 export type GitConflictSelection = { id: string; fingerprint: string }
 export type GitConflictPreview = {
@@ -727,8 +737,26 @@ export const api = {
     invoke<string>('git_branch_tip', { root, name, requestId, ...(kind ? { kind } : {}) }),
   gitGraphLocate: (root: string, requestId: string, query: GitGraphQuery, sha: string) =>
     invoke<GitGraphPage | null>('git_graph_locate', { root, requestId, query, sha }),
+  gitTrackingCommits: (
+    root: string,
+    requestId: string,
+    branch: string,
+    direction: GitTrackingDirection,
+    offset: number,
+    expectedSnapshot: string,
+  ) =>
+    invoke<GitTrackingPage>('git_tracking_commits', {
+      root,
+      requestId,
+      branch,
+      direction,
+      offset,
+      expectedSnapshot,
+    }),
   gitGraphPage: (root: string, requestId: string, query: GitGraphQuery) =>
     invoke<GitGraphPage>('git_graph_page', { root, requestId, query }),
+  gitCodeSearch: (root: string, requestId: string, query: GitGraphQuery, regex: boolean) =>
+    invoke<GitGraphPage>('git_code_search', { root, requestId, query, regex }),
   gitGraphDetail: (root: string, requestId: string, sha: string, includeLabels = false) =>
     invoke<GitGraphDetail>('git_graph_detail', { root, requestId, sha, includeLabels }),
   gitGraphFiles: (
@@ -978,6 +1006,12 @@ export const api = {
     invoke<string>('git_rename_branch', { root, target, name }),
   gitDeleteBranch: (root: string, target: GitBranchTarget, deleteRemote: boolean, force: boolean) =>
     invoke<GitBranchDeleteResult>('git_delete_branch', { root, target, deleteRemote, force }),
+  gitMergePreview: (
+    root: string,
+    requestId: string,
+    kind: GitBranchTarget['kind'] | 'commit',
+    name: string,
+  ) => invoke<GitMergePreviewResult>('git_merge_preview', { root, requestId, kind, name }),
   gitIntegrateBranch: (
     root: string,
     target: GitBranchTarget,

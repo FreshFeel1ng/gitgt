@@ -1,7 +1,9 @@
+import { useGitComparison } from './useGitComparison'
 import { isCompositionKey } from '../../../shared/keyboard'
 import { createLayoutObserver } from '../../../shared/layout-observer'
 import { gitActionEnabled } from '../lib/gitActionAvailability'
 import { normalizeRecentSearches } from '../../../shared/saved-searches'
+import { useGitCodeSearch } from '../lib/gitCodeSearch'
 import { formatTime } from '../../../shared/date-format'
 import { absoluteTime } from '../lib/format'
 import { useRepositoryView } from '../lib/repositoryView'
@@ -319,6 +321,8 @@ export function GitGraphView({
     [suspended, setSuspended] = useState(false)
   const [ascending, setAscending] = useState(saved?.ascending ?? remembered.ascending ?? false),
     [search, setSearch] = useState(saved?.search ?? '')
+  const [reload, setReload] = useState(0)
+  const epoch = useTabs((s) => s.diffEpoch[root] ?? 0)
   const signature = JSON.stringify([
     root,
     scope,
@@ -329,9 +333,24 @@ export function GitGraphView({
     ascending,
     search,
   ])
+  const code = useGitCodeSearch(root, JSON.stringify([signature, epoch, reload, suspended]), {
+    scope,
+    branch: scope === 'branch' ? branch : null,
+    remoteSource: remoteSource || null,
+    remote,
+    relatedRemotes: remoteMode === 'local',
+    remoteTags: tagMode === 'all',
+  })
+  const codeMode = code.draft !== null
+  const codeActive = code.results !== null
+  // Leave the current graph and selection intact until the first code page is ready.
+  const codePages = code.results?.pages.length || code.results?.error ? code.results.pages : null
+  const codeView = codePages !== null
+  const inputValue = code.draft ?? search
+  const searchHint = t(codeMode ? 'git.search.codeHint' : 'git.graph.search')
   // Consume the handoff in the resident list, not in a second state slot
   // that would keep an evicted page alive for the lifetime of the tab.
-  const [pages, setPages] = useState<GitGraphLayoutPage[]>(() => {
+  const [historyPages, setPages] = useState<GitGraphLayoutPage[]>(() => {
     const handoff: (GitGraphPage & Partial<GitGraphLayoutPage>) | undefined = takeGitGraph(
       root,
       signature,
@@ -347,16 +366,19 @@ export function GitGraphView({
       },
     ]
   })
-  const [info, setInfo] = useState<GitGraphPage | null>(() =>
-    pages[0] ? { ...pages[0], commits: [], refs: [] } : null,
+  const pages: GitGraphLayoutPage[] = codePages ?? historyPages
+  const [historyInfo, setInfo] = useState<GitGraphPage | null>(() =>
+    historyPages[0] ? { ...historyPages[0], commits: [], refs: [] } : null,
   )
+  const info = code.results?.pages[0] ?? historyInfo
   const [selected, setSelected] = useState(saved?.selected ?? '')
+  const comparison = useGitComparison(root)
   const [multiSelected, setMultiSelected] = useState<string[]>([])
   const selectionAnchor = useRef('')
   const presentedSignature = useRef(pages.length ? signature : '')
   // Keep showing old rows during a transition, but never extend them with
   // another query's pages or cache them under that query when switching tabs.
-  const pageMatches = presentedSignature.current === signature
+  const pageMatches = !codeView && presentedSignature.current === signature
   const [resultTransitionRevision, setResultTransitionRevision] = useState(0)
   const handoffState = useRef({ signature, pages })
   handoffState.current = { signature, pages: pageMatches ? pages : [] }
@@ -380,10 +402,9 @@ export function GitGraphView({
   const pendingReadRecovery = useRef(false)
   const pendingFilterRecovery = useRef<string | null>(null)
   const [loading, setLoading] = useState(false),
-    [error, setError] = useState(''),
-    [reload, setReload] = useState(0)
+    [error, setError] = useState('')
   const [orderLoading, setOrderLoading] = useState(false),
-    [filterLoading, setFilterLoading] = useState(false)
+    [filterLoading, setFilterLoading] = useState<false | 'search' | 'filter'>(false)
   const [detail, setDetail] = useState<GraphDetailSnapshot | null>(null),
     [files, setFiles] = useState<GitFile[]>([]),
     [filesKey, setFilesKey] = useState(''),
@@ -470,7 +491,6 @@ export function GitGraphView({
       if (id) void tabs.close(id, true)
     }
   }, [root, validRoot])
-  const epoch = useTabs((s) => s.diffEpoch[root] ?? 0)
   const pageSize = budget.gitGraphPage()
   const hasWorking = Boolean(
     status &&
@@ -492,7 +512,7 @@ export function GitGraphView({
     }),
     [graphHead, workingSubject],
   )
-  const searching = Boolean(search.trim())
+  const searching = codeView || Boolean(search.trim())
   const previousCommits = useRef<GitGraphCommit[]>([])
   const commits = useMemo(() => {
     const next = pages.flatMap((page) => page.commits)
@@ -544,7 +564,7 @@ export function GitGraphView({
   const baseline = pages[0]?.baseline ?? info?.baseline ?? info?.head ?? ''
   // Keep drawing the sort and search mode belonging to the resident pages
   // until a replacement query commits, so rows and graph paths change together.
-  const displayedAscending = pages[0]?.layoutAscending ?? ascending
+  const displayedAscending = !codeView && (pages[0]?.layoutAscending ?? ascending)
   const displayedSearching = pages[0]?.layoutFiltered ?? searching
   const newestPageResident = displayedAscending
     ? pages.at(-1)?.hasMore === false
@@ -634,7 +654,7 @@ export function GitGraphView({
     sha: string,
     gesture: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
   ) => {
-    if (!aiEnabled || (!gesture.shiftKey && !gesture.ctrlKey && !gesture.metaKey)) {
+    if (!(gesture.ctrlKey || gesture.metaKey || (aiEnabled && gesture.shiftKey))) {
       selectionAnchor.current = sha
       setMultiSelected([])
       setSelected(sha)
@@ -648,7 +668,7 @@ export function GitGraphView({
       gesture,
     )
     selectionAnchor.current = result.anchor
-    setMultiSelected(result.paths)
+    setMultiSelected(aiEnabled ? result.paths : result.paths.slice(-2))
     setSelected(result.paths.includes(sha) ? sha : (result.paths.at(-1) ?? ''))
   }
 
@@ -729,10 +749,12 @@ export function GitGraphView({
     ascending,
     search,
     selected,
-    offset: pages.length
-      ? pages[0].offset + Math.floor(actualPosition.index / pageSize) * pageSize
-      : (saved?.offset ?? 0),
-    anchor: actualPosition.row?.commit.sha,
+    offset: codeView
+      ? 0
+      : pages.length
+        ? pages[0].offset + Math.floor(actualPosition.index / pageSize) * pageSize
+        : (saved?.offset ?? 0),
+    anchor: codeView ? undefined : actualPosition.row?.commit.sha,
     scrollOffset: actualPosition.offset,
   }
   const querySignature = JSON.stringify([
@@ -764,7 +786,7 @@ export function GitGraphView({
       scrollToEnd = false,
     ): Promise<void> => {
       const extending = direction !== 'replace'
-      if (suspended || (extending && (!pageMatches || pageReadPending.current))) return
+      if (suspended || codeView || (extending && (!pageMatches || pageReadPending.current))) return
       pageReadPending.current = true
       const version = ++generation.current
       if (direction === 'replace') {
@@ -1306,6 +1328,7 @@ export function GitGraphView({
       ascending,
       search,
       pageSize,
+      codeView,
       pageMatches,
       pages,
       info,
@@ -1339,6 +1362,15 @@ export function GitGraphView({
     else node.scrollTop = Math.max(0, top)
     syncViewport(node)
   }
+  const codeOffset = useRef(0)
+  useLayoutEffect(() => {
+    const previous = codeOffset.current
+    codeOffset.current = codeView ? firstOffset : 0
+    if (codeView && previous !== firstOffset) {
+      // Read the old top before the browser clamps a short final page.
+      moveViewport(actualTop + (previous - firstOffset) * ROW_HEIGHT, false)
+    }
+  }, [codeView, firstOffset, actualTop, ROW_HEIGHT])
   useLayoutEffect(() => {
     const pending = pendingPageShift.current
     if (pending) {
@@ -1396,6 +1428,10 @@ export function GitGraphView({
     }
   }, [pages, scrollTarget, ROW_HEIGHT, leadingRows, renderWorking, markerIndex])
   const returnToHistoryStart = () => {
+    if (codeActive) {
+      moveViewport(0, true)
+      return
+    }
     const cancelScopeLocation = Boolean(pendingLocationIntent.current)
     pendingLocationIntent.current = null
     gitGraphJumpTargets.delete(root)
@@ -1427,7 +1463,7 @@ export function GitGraphView({
     pendingQueryTimer.current = undefined
     restoredNavigation.current = undefined
     if (pendingFilterRecovery.current === root) pendingFilterRecovery.current = null
-    void load(0, 'replace', undefined, undefined, 0, true, filterLoading)
+    void load(0, 'replace', undefined, undefined, 0, true, Boolean(filterLoading))
   }
   const scrollToHistoryBottom = () => {
     pendingLocationIntent.current = null
@@ -1440,6 +1476,7 @@ export function GitGraphView({
   const priorQuery = useRef<{
     root: string
     filterSignature: string
+    search: string
     epoch: number
     reload: number
     ascending: boolean
@@ -1448,6 +1485,20 @@ export function GitGraphView({
   useEffect(() => {
     if (suspended) return
     loadedQuery.current = ''
+    if (codeView) {
+      // Code results own the viewport only until dismissal. Never persist a code
+      // page as a regular history handoff, nor extend it through wheel scrolling.
+      presentedSignature.current = ''
+      restoredNavigation.current = undefined
+      pageReadPending.current = false
+      pendingReadRecovery.current = false
+      setPages([])
+      setFilterLoading(false)
+      setOrderLoading(false)
+      setLoading(false)
+      setError('')
+      return
+    }
     const signature = JSON.stringify([
       root,
       scope,
@@ -1483,9 +1534,8 @@ export function GitGraphView({
       pendingFilterRecovery.current = null
     const filterTransition = filterChanged || resumedFilterTransition || Boolean(locationIntent)
     const preserve = Boolean(sameRoot) && !orderChanged && !search.trim()
-    priorQuery.current = { root, filterSignature, epoch, reload, ascending }
-    if (filterTransition) setFilterLoading(true)
-    else setFilterLoading(false)
+    priorQuery.current = { root, filterSignature, search, epoch, reload, ascending }
+    setFilterLoading(filterTransition && (prior?.search !== search ? 'search' : 'filter'))
     const top = table.current?.scrollTop ?? 0
     const position = graphViewportPosition(rows, top, ROW_HEIGHT, leadingRows)
     const row = position.row
@@ -1561,6 +1611,7 @@ export function GitGraphView({
     reload,
     epoch,
     suspended,
+    codeView,
   ])
   useEffect(
     () => () => {
@@ -1593,6 +1644,20 @@ export function GitGraphView({
         }>
       ).detail
       if (target.root !== root) return
+      if (codeActive) {
+        if (target.preview) return
+        if (filtersLocked) {
+          if (pages.some((page) => page.commits.some((commit) => commit.sha === target.sha))) {
+            setSelected(target.sha)
+            setScrollTarget(target.sha)
+          } else showUnlockHint()
+          gitGraphJumpTargets.delete(root)
+          gitGraphJumpRefs.delete(root)
+          gitGraphFollowTargets.delete(root)
+          return
+        }
+        code.change(null)
+      }
       if (!target.preview) pendingLocationIntent.current = null
       scrollToStartGeneration.current = null
       if (target.sha === '*') {
@@ -1704,9 +1769,11 @@ export function GitGraphView({
     knownClean,
     renderWorking,
     filtersLocked,
+    codeActive,
   ])
   useEffect(() => {
     const release = onMemoryReclaim(() => {
+      code.reset()
       clearGitGraphHandoffs()
       handoffState.current = { signature: '', pages: [] }
       resolvedQuery.current = null
@@ -1743,7 +1810,7 @@ export function GitGraphView({
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('pointerdown', wake, true)
     }
-  }, [root, cancelMessageCopy])
+  }, [root, cancelMessageCopy, code.reset])
   useLayoutEffect(() => {
     const node = table.current
     if (!node) return
@@ -2000,10 +2067,23 @@ export function GitGraphView({
       jumpToGitCommit(root, sha)
       return
     }
-    rememberSearch(search)
+    if (codeMode) code.change(null)
+    else rememberSearch(search)
     beginLocationIntent({ kind: 'commit', sha })
     setSelected('')
     setSearch('')
+  }
+  const canSubmitCode = Boolean(code.draft?.trim() && !code.results?.loading && !filtersLocked)
+  const submitCodeSearch = async () => {
+    if (!canSubmitCode) return
+    searchInput.current?.focus({ preventScroll: true })
+    changeSearch('')
+    if (!(await code.run('start'))) return
+    setSelected('')
+    setMultiSelected([])
+    setScrollTarget('')
+    codeOffset.current = 0
+    moveViewport(0, false)
   }
   const formatCommitInfo = (items: GitGraphCommit[]) =>
     items
@@ -2109,11 +2189,24 @@ export function GitGraphView({
         ]
       : []
   const menuItems: MenuItem[] = menu
-    ? scopedCommits.length > 1 && aiMenu.length
-      ? aiMenu
+    ? scopedCommits.length > 1
+      ? scopedCommits.length === 2
+        ? [
+            {
+              label: t('git.compare.selected'),
+              onClick: () =>
+                comparison.open(
+                  { kind: 'commit', name: scopedCommits[0] },
+                  { kind: 'commit', name: scopedCommits[1] },
+                ),
+            },
+            ...aiMenu,
+          ]
+        : aiMenu
       : [
           ...aiMenu,
           ...(aiMenu.length ? [{ type: 'separator' as const }] : []),
+          comparison.working({ kind: 'commit', name: menu.commit.sha }),
           {
             label: t('git.graph.checkout'),
             disabled: Boolean(busy),
@@ -2255,6 +2348,26 @@ export function GitGraphView({
 
   const closeDialog = useCallback(() => setDialog(null), [])
   if (!validRoot) return null
+  const searchLoading = codeMode ? code.results?.loading === 'start' : filterLoading === 'search'
+  const spinner =
+    searchLoading || filterLoading ? (
+      <span
+        role="status"
+        aria-live="polite"
+        aria-label={t('git.graph.loading')}
+        data-git-graph-filter-loading
+        data-tip={t('git.graph.loading')}
+        title={t('git.graph.loading')}
+        className="flex h-7 shrink-0 items-center text-accent"
+      >
+        <span
+          aria-hidden="true"
+          data-git-graph-filter-spinner
+          className="git-graph-filter-spinner"
+        />
+        <span className="sr-only">{t('git.graph.loading')}</span>
+      </span>
+    ) : null
   const marker = renderWorking ? (
     <div
       className={`grid h-7 cursor-pointer items-center text-xs ${selected === '*' ? 'bg-row-selected' : 'hover:bg-hover'}`}
@@ -2381,32 +2494,99 @@ export function GitGraphView({
         }}
       >
         <div
-          className={`git-input-with-actions git-history-search${search ? ' git-input-with-actions-two' : ''}`}
+          className={`git-input-with-actions git-history-search${codeMode ? ' git-history-search-code' : ''}${inputValue ? ' git-input-with-actions-two' : ''}`}
         >
+          <Picker
+            label={t(codeMode ? 'git.search.code' : 'git.search.normal')}
+            value={codeMode ? 'code' : 'normal'}
+            disabled={filtersLocked}
+            options={[
+              { id: 'normal', label: t('git.search.normal') },
+              { id: 'code', label: t('git.search.code') },
+            ]}
+            trigger={
+              searchLoading ? (
+                spinner
+              ) : (
+                <Icon
+                  key={codeMode ? 'code' : 'normal'}
+                  name={codeMode ? 'code' : 'search'}
+                  size={14}
+                />
+              )
+            }
+            className={`absolute left-1 top-1/2 -translate-y-1/2 ${iconButton}`}
+            onPick={(mode) => {
+              setSearchMenu(null)
+              if ((mode === 'code') !== codeMode) {
+                code.change(mode === 'code' ? inputValue : null)
+                changeSearch('')
+              }
+              searchInput.current?.focus({ preventScroll: true })
+            }}
+          />
           <input
             ref={searchInput}
             disabled={filtersLocked}
-            value={search}
+            value={inputValue}
+            aria-busy={searchLoading}
             maxLength={512}
             onChange={(event) => {
               const value = event.target.value
+              if (codeMode) {
+                code.change(value)
+                return
+              }
               if (search && !value) {
                 clearSearchAndLocateHead()
                 return
               }
               changeSearch(value)
             }}
-            placeholder={t('git.graph.search')}
-            aria-label={t('git.graph.search')}
+            placeholder={searchHint}
+            aria-label={searchHint}
             className={control}
-            title={search || t('git.graph.search')}
-            onBlur={() => rememberSearch(search)}
+            title={inputValue || searchHint}
+            onBlur={() => {
+              if (!codeMode) rememberSearch(search)
+            }}
             onKeyDown={(event) => {
-              if (event.key === 'Enter' && !isCompositionKey(event.nativeEvent))
-                rememberSearch(search)
+              if (isCompositionKey(event.nativeEvent)) return
+              if (event.key === 'Enter') {
+                if (codeMode) submitCodeSearch()
+                else rememberSearch(search)
+              } else if (event.key === 'Escape' && code.results?.loading) code.stop()
             }}
           />
           <div className="git-input-actions">
+            {codeMode && (
+              <>
+                <button
+                  type="button"
+                  className={`${iconButton} ${code.regex ? 'bg-row-selected text-accent' : ''}`}
+                  disabled={filtersLocked}
+                  aria-label={t('git.search.regex')}
+                  data-tip={t('git.search.regex')}
+                  aria-pressed={code.regex}
+                  onClick={() => {
+                    code.change(code.draft, !code.regex)
+                    searchInput.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  <span className="font-mono font-semibold">.*</span>
+                </button>
+                <button
+                  type="button"
+                  className={iconButton}
+                  disabled={!canSubmitCode}
+                  aria-label={t('git.search.runCode')}
+                  data-tip={t('git.search.runCode')}
+                  onClick={submitCodeSearch}
+                >
+                  <Icon name="search" size={14} className="text-accent" />
+                </button>
+              </>
+            )}
             <button
               type="button"
               className={iconButton}
@@ -2422,7 +2602,7 @@ export function GitGraphView({
             >
               <Icon name="clock" size={13} />
             </button>
-            {search ? (
+            {inputValue ? (
               <button
                 type="button"
                 className={iconButton}
@@ -2430,7 +2610,8 @@ export function GitGraphView({
                 aria-label={t('git.graph.clearSearch')}
                 data-tip={t('git.graph.clearSearch')}
                 onClick={() => {
-                  clearSearchAndLocateHead()
+                  if (codeMode) code.change('')
+                  else clearSearchAndLocateHead()
                   searchInput.current?.focus({ preventScroll: true })
                 }}
               >
@@ -2479,24 +2660,7 @@ export function GitGraphView({
           />
         </button>
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          {filterLoading ? (
-            <span
-              role="status"
-              aria-live="polite"
-              aria-label={t('git.graph.loading')}
-              data-git-graph-filter-loading
-              data-tip={t('git.graph.loading')}
-              title={t('git.graph.loading')}
-              className="flex h-7 shrink-0 items-center text-accent"
-            >
-              <span
-                aria-hidden="true"
-                data-git-graph-filter-spinner
-                className="git-graph-filter-spinner"
-              />
-              <span className="sr-only">{t('git.graph.loading')}</span>
-            </span>
-          ) : null}
+          {filterLoading === 'filter' && !searchLoading ? spinner : null}
           {sources.length > 1 ? (
             <Picker
               disabled={filtersLocked}
@@ -2669,6 +2833,7 @@ export function GitGraphView({
           }}
           onWheel={(event) => {
             programmaticScroll.current = false
+            if (codeActive) return
             const node = event.currentTarget,
               first = pages[0],
               last = pages.at(-1)
@@ -2692,6 +2857,7 @@ export function GitGraphView({
           }}
           onKeyDown={(event) => {
             programmaticScroll.current = false
+            if (codeActive) return
             const first = pages[0]
             if (
               ['ArrowUp', 'PageUp', 'Home'].includes(event.key) &&
@@ -2705,16 +2871,17 @@ export function GitGraphView({
           onScroll={(event) => {
             const node = event.currentTarget
             const top = node.scrollTop
-            const position = graphViewportPosition(rows, top, ROW_HEIGHT, leadingRows)
-            stateRef.current.offset =
-              (pages[0]?.offset ?? 0) + Math.floor(position.index / pageSize) * pageSize
-            stateRef.current.anchor = position.row?.commit.sha
-            stateRef.current.scrollOffset = position.offset
             setViewport((current) =>
               Math.floor(current.top / ROW_HEIGHT) === Math.floor(top / ROW_HEIGHT)
                 ? current
                 : { ...current, top },
             )
+            if (codeActive) return
+            const position = graphViewportPosition(rows, top, ROW_HEIGHT, leadingRows)
+            stateRef.current.offset =
+              (pages[0]?.offset ?? 0) + Math.floor(position.index / pageSize) * pageSize
+            stateRef.current.anchor = position.row?.commit.sha
+            stateRef.current.scrollOffset = position.offset
             const last = pages.at(-1)
             const first = pages[0]
             if (
@@ -2769,10 +2936,12 @@ export function GitGraphView({
                 <span
                   key={index}
                   role="columnheader"
-                  aria-sort={index === 4 ? (ascending ? 'ascending' : 'descending') : undefined}
+                  aria-sort={
+                    index === 4 ? (displayedAscending ? 'ascending' : 'descending') : undefined
+                  }
                   className={`relative min-w-0 ${index === 4 ? 'h-full p-0' : 'px-2'}`}
                   onContextMenu={
-                    index === 4
+                    index === 4 && !codeView
                       ? (event) => {
                           event.preventDefault()
                           event.stopPropagation()
@@ -2785,16 +2954,17 @@ export function GitGraphView({
                     <button
                       type="button"
                       className="absolute inset-0 flex min-w-0 items-center justify-between gap-1 rounded px-2 text-left text-muted hover:bg-hover hover:text-fg focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
-                      aria-label={t(ascending ? 'git.graph.oldest' : 'git.graph.newest')}
-                      data-tip={t(ascending ? 'git.graph.oldest' : 'git.graph.newest')}
-                      title={t(ascending ? 'git.graph.oldest' : 'git.graph.newest')}
+                      disabled={codeView}
+                      aria-label={t(displayedAscending ? 'git.graph.oldest' : 'git.graph.newest')}
+                      data-tip={t(displayedAscending ? 'git.graph.oldest' : 'git.graph.newest')}
+                      title={t(displayedAscending ? 'git.graph.oldest' : 'git.graph.newest')}
                       onClick={() => setHistoryOrder(!ascending)}
                     >
                       <span className="min-w-0 truncate" title={label}>
                         {label}
                       </span>
                       <span className="flex shrink-0 items-center gap-1">
-                        <Icon name={ascending ? 'arrow-down' : 'arrow-up'} size={14} />
+                        <Icon name={displayedAscending ? 'arrow-down' : 'arrow-up'} size={14} />
                         {orderLoading ? (
                           <span
                             role="status"
@@ -2847,7 +3017,7 @@ export function GitGraphView({
             </div>
             <div
               key={resultTransitionRevision}
-              className={`relative ${resultTransitionRevision ? 'git-graph-result-enter' : ''}`}
+              className={`relative ${codeView || resultTransitionRevision ? 'git-graph-result-enter' : ''}`}
               style={{ height: (renderWorking ? ROW_HEIGHT : 0) + rows.length * ROW_HEIGHT }}
             >
               {!displayedAscending && marker}
@@ -2870,7 +3040,7 @@ export function GitGraphView({
                       onDoubleClick={(event) =>
                         event.shiftKey || event.ctrlKey || event.metaKey
                           ? undefined
-                          : displayedSearching
+                          : displayedSearching || codeActive
                             ? locateSearchResult(row.commit.sha)
                             : openAction(row.commit, 'checkout')
                       }
@@ -2961,58 +3131,107 @@ export function GitGraphView({
                 />
               </GraphBoundary>
             </div>
-            {error ? (
-              <div className="p-4 text-xs text-danger">{error}</div>
-            ) : !loading && !rows.length ? (
+            {(code.results?.error ?? error) ? (
+              <div role="alert" className="p-4 text-xs text-danger">
+                {code.results?.error ?? error}
+              </div>
+            ) : !(code.results?.loading ?? loading) && !rows.length ? (
               <div className="p-4 text-xs text-muted">{t('git.graph.empty')}</div>
             ) : null}
           </div>
         </div>
-        <div className="flex h-7 shrink-0 items-center gap-2 border-t border-line-soft px-3 text-2xs text-muted">
-          <span className="tabular-nums">
-            {pages[0]?.offset ?? 0}–{(pages[0]?.offset ?? 0) + rows.length}
-          </span>
-          {(pages[0]?.offset ?? 0) > 0 ? (
-            <button
-              className="hover:text-fg"
-              disabled={loading || !pageMatches}
-              onClick={() => void load(Math.max(0, pages[0].offset - pageSize))}
-            >
-              {t('git.graph.previous')}
-            </button>
-          ) : null}
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {rows.length ? (
-              <button
-                type="button"
-                className={iconButton}
-                aria-label={t('git.graph.bottom')}
-                data-tip={t('git.graph.bottom')}
-                title={t('git.graph.bottom')}
-                disabled={loading || !pageMatches}
-                onClick={scrollToHistoryBottom}
-              >
-                <Icon name="chevron-down" size={14} />
-              </button>
+        {code.results ? (
+          <div
+            data-code-search-footer
+            className="flex h-7 shrink-0 items-center justify-between gap-2 border-t border-line-soft px-3 text-2xs text-muted"
+          >
+            {codeView && rows.length ? (
+              <span className="tabular-nums">
+                {firstOffset + 1}–{firstOffset + rows.length}
+              </span>
             ) : null}
-            {pages.at(-1)?.hasMore ? (
+            {code.results.loading ? (
+              <>
+                <span role="status">{t('git.graph.loading')}</span>
+                <button className="ml-auto text-accent hover:underline" onClick={code.stop}>
+                  {t('common.cancel')}
+                </button>
+              </>
+            ) : code.results.error ? (
+              <button
+                className="ml-auto text-accent hover:underline disabled:opacity-40"
+                disabled={!canSubmitCode}
+                onClick={submitCodeSearch}
+              >
+                {t('common.retry')}
+              </button>
+            ) : (
+              code.matchesDraft && (
+                <>
+                  {firstOffset > 0 && (
+                    <button className="hover:text-fg" onClick={() => void code.run('previous')}>
+                      {t('git.graph.previous')}
+                    </button>
+                  )}
+                  {pages.at(-1)?.hasMore && (
+                    <button
+                      className="ml-auto text-accent hover:underline"
+                      onClick={() => void code.run('more')}
+                    >
+                      {t('git.search.moreCode')}
+                    </button>
+                  )}
+                </>
+              )
+            )}
+          </div>
+        ) : (
+          <div className="flex h-7 shrink-0 items-center gap-2 border-t border-line-soft px-3 text-2xs text-muted">
+            <span className="tabular-nums">
+              {pages[0]?.offset ?? 0}–{(pages[0]?.offset ?? 0) + rows.length}
+            </span>
+            {(pages[0]?.offset ?? 0) > 0 ? (
               <button
                 className="hover:text-fg"
                 disabled={loading || !pageMatches}
-                onClick={() =>
-                  void load(
-                    (pages.at(-1)?.offset ?? 0) + (pages.at(-1)?.commits.length ?? 0),
-                    'append',
-                  )
-                }
+                onClick={() => void load(Math.max(0, pages[0].offset - pageSize))}
               >
-                {loading ? t('git.graph.loading') : t('git.graph.more')}
+                {t('git.graph.previous')}
               </button>
-            ) : loading ? (
-              <span>{t('git.graph.loading')}</span>
             ) : null}
+            <div className="ml-auto flex shrink-0 items-center gap-1">
+              {rows.length ? (
+                <button
+                  type="button"
+                  className={iconButton}
+                  aria-label={t('git.graph.bottom')}
+                  data-tip={t('git.graph.bottom')}
+                  title={t('git.graph.bottom')}
+                  disabled={loading || !pageMatches}
+                  onClick={scrollToHistoryBottom}
+                >
+                  <Icon name="chevron-down" size={14} />
+                </button>
+              ) : null}
+              {pages.at(-1)?.hasMore ? (
+                <button
+                  className="hover:text-fg"
+                  disabled={loading || !pageMatches}
+                  onClick={() =>
+                    void load(
+                      (pages.at(-1)?.offset ?? 0) + (pages.at(-1)?.commits.length ?? 0),
+                      'append',
+                    )
+                  }
+                >
+                  {loading ? t('git.graph.loading') : t('git.graph.more')}
+                </button>
+              ) : loading ? (
+                <span>{t('git.graph.loading')}</span>
+              ) : null}
+            </div>
           </div>
-        </div>
+        )}
       </div>
       <Splitter
         direction="h"
@@ -3386,6 +3605,7 @@ export function GitGraphView({
           onClose={() => setMenu(null)}
         />
       ) : null}
+      {comparison.dialog}
       {tagsDialog && metadata ? (
         <GitTagsDialog
           root={root}
@@ -3419,10 +3639,14 @@ export function GitGraphView({
         <GitCommitHistory
           root={root}
           kind="search"
+          recentQueries={codeMode ? code.recent : undefined}
           {...searchMenu}
           onPick={(value) => {
-            changeSearch(value)
-            rememberSearch(value)
+            if (codeMode) code.change(value)
+            else {
+              changeSearch(value)
+              rememberSearch(value)
+            }
             setSearchMenu(null)
             searchInput.current?.focus({ preventScroll: true })
           }}

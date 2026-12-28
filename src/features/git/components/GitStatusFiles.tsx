@@ -1,5 +1,5 @@
 import { useGitFileViewport } from '../lib/useGitFileViewport'
-import { useMemo, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { GitFile } from '../lib/ipc'
 import {
   type GitFileRow,
@@ -15,6 +15,7 @@ import { Checkbox } from './Checkbox'
 const gitFileDragType = 'application/x-gitgt-file-paths'
 export function GitStatusFiles({
   files,
+  reveal,
   tree,
   selected,
   conflicts,
@@ -32,6 +33,7 @@ export function GitStatusFiles({
   initialScrollTop?: number
   onScrollPosition?: (top: number) => void
   files: GitFile[]
+  reveal?: string
   tree: boolean
   selected: Set<string>
   conflicts: Set<string>
@@ -68,6 +70,26 @@ export function GitStatusFiles({
     initialScrollTop,
     'status',
   )
+  // Reveal a navigation target once without pinning the viewport or moving keyboard focus.
+  const revealed = useRef<string | undefined>(undefined)
+  useLayoutEffect(() => {
+    const node = container.current
+    if (!node || revealed.current === reveal) return
+    if (reveal) {
+      const index = rows.findIndex((row) => row.file?.path === reveal)
+      if (index < 0) {
+        const next = new Set([...collapsed].filter((path) => !reveal.startsWith(`${path}/`)))
+        if (next.size !== collapsed.size) setCollapsed(next)
+        return
+      }
+      const top = index * rowHeight
+      if (top < node.scrollTop) node.scrollTop = top
+      else if (top + rowHeight > node.scrollTop + node.clientHeight)
+        node.scrollTop = top + rowHeight - node.clientHeight
+      onScroll(node.scrollTop)
+    }
+    revealed.current = reveal
+  }, [reveal, rows])
   const toggle = (path: string, closed?: boolean) =>
     setCollapsed((current) => {
       const next = new Set(current)

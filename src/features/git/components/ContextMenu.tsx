@@ -30,6 +30,7 @@ type Props = {
   x: number
   y: number
   items: MenuItem[]
+  heading?: string
   onClose: () => void
   /** Only this scrolling surface and its ancestors can move the menu anchor. */
   scrollBoundary?: Element
@@ -45,6 +46,8 @@ type Props = {
   /** Keyboard-opened row menus close on horizontal navigation, returning focus to the row. */
   dismissOnHorizontalArrow?: boolean
   focusFirstOnOpen?: boolean
+  /** Let the shared tooltip layer detect clipped lines without covering the next preview. */
+  tooltipOnOverflowOnly?: boolean
   layer?: number
 }
 
@@ -52,6 +55,7 @@ export function ContextMenu({
   x,
   y,
   items,
+  heading,
   onClose,
   scrollBoundary,
   maxHeight,
@@ -64,6 +68,7 @@ export function ContextMenu({
   layer = 260,
   dismissOnHorizontalArrow = false,
   focusFirstOnOpen = false,
+  tooltipOnOverflowOnly = false,
 }: Props) {
   const ref = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
@@ -171,6 +176,7 @@ export function ContextMenu({
       ref={ref}
       className="fixed flex min-w-0 flex-col max-w-[calc(100vw-16px)] rounded-popup border border-line-soft bg-panel py-1 shadow-popup"
       role="menu"
+      aria-label={heading}
       data-context-menu
       style={{
         zIndex: layer,
@@ -247,6 +253,14 @@ export function ContextMenu({
         }
       }}
     >
+      {heading && (
+        <div
+          className="mx-3 shrink-0 truncate border-b border-line-soft py-1.5 text-xs font-semibold"
+          title={tooltipOnOverflowOnly ? undefined : heading}
+        >
+          {heading}
+        </div>
+      )}
       {searchLabel ? (
         <div className="shrink-0 px-2 pb-1">
           <input
@@ -321,7 +335,7 @@ export function ContextMenu({
                   key={`${item.label}-${i}`}
                   data-menu-index={i}
                   disabled={item.disabled}
-                  title={item.description ?? item.label}
+                  title={tooltipOnOverflowOnly ? undefined : (item.description ?? item.label)}
                   onClick={() => {
                     if (item.disabled) return
                     if (!item.keepOpen) onClose()
@@ -355,11 +369,17 @@ export function ContextMenu({
                       )
                     ) : null}
                     <span className="min-w-0">
-                      <span className="block truncate" title={item.label}>
+                      <span
+                        className="block truncate"
+                        title={tooltipOnOverflowOnly ? undefined : item.label}
+                      >
                         {item.label}
                       </span>
                       {item.description ? (
-                        <span className="git-label-two text-xs text-muted" title={item.description}>
+                        <span
+                          className="git-label-two text-xs text-muted"
+                          title={tooltipOnOverflowOnly ? undefined : item.description}
+                        >
                           {item.description}
                         </span>
                       ) : null}

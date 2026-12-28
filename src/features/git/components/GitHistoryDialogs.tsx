@@ -10,6 +10,7 @@ import {
 } from '../lib/rebaseSelection'
 import { RebaseCommitList } from './RebaseCommitList'
 import { GitGraphFiles } from './GitGraphFiles'
+import { GitMergePreview } from './GitMergePreview'
 import { useEffect, useRef, useState } from 'react'
 import {
   api,
@@ -673,6 +674,9 @@ export function GitHistoryDialogs({
             <p className="select-text break-all font-mono text-xs text-muted">
               {dialog.commit.sha}
             </p>
+            {dialog.action === 'merge' && !running && (
+              <GitMergePreview root={dialog.root} kind="commit" name={dialog.commit.sha} />
+            )}
             {['tag', 'branch', 'checkout-as'].includes(dialog.action) ? (
               <label className="block text-xs text-muted">
                 {t(dialog.action !== 'tag' ? 'git.graph.branchName' : 'git.graph.tagName')}

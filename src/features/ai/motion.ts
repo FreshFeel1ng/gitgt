@@ -28,8 +28,11 @@ export function playAiActivation() {
 export function playAiFrameSweep() {
   if (motionReduced()) return false
   const element = document.documentElement
-  delete element.dataset.aiFrameSweep
-  void element.offsetWidth
+  // Only a replay needs a style flush to restart the running CSS animations.
+  if (element.dataset.aiFrameSweep) {
+    delete element.dataset.aiFrameSweep
+    void element.offsetWidth
+  }
   element.dataset.aiFrameSweep = 'true'
   clearTimeout(frameSweepTimer)
   frameSweepTimer = setTimeout(() => {
@@ -38,23 +41,27 @@ export function playAiFrameSweep() {
   return true
 }
 
+const hopSamples = 12
+
 export function mascotHop(from: number, to: number, entrance: boolean) {
   const frames: Keyframe[] = []
   const direction = Math.sign(to - from)
   const heights = [25, 17, 7]
   const stops = [0, 0.39, 0.8, 1]
-  // Sample the arcs once. Web Animations interpolates transform and opacity on the compositor.
+  const contact = [0, 0.1, 0.06, 0]
+  // Sample once. Both sides of each landing share a pose while horizontal travel stays linear.
   for (const [index, height] of heights.entries()) {
-    for (let step = 0; step < 8; step++) {
-      const time = step / 8
+    for (let step = 0; step < hopSamples; step++) {
+      const time = step / hopSamples
       const progress = stops[index] + (stops[index + 1] - stops[index]) * time
       const arc = 4 * time * (1 - time)
-      const squash = index === 0 ? 0 : (1 - arc) * (1 - time) * 0.16
-      const scale = 1 + arc * (height / 140)
-      const angle = direction * (time - 0.5) * arc * height
+      const lift = arc * arc * (2 - arc)
+      const squash = (1 - lift) ** 3 * contact[time < 0.5 ? index : index + 1]
+      const scale = 1 + lift * (height / 260)
+      const angle = direction * (time - 0.5) * lift * height
       frames.push({
         offset: progress,
-        transform: `translate(${from + (to - from) * progress}px, ${-height * arc}px) rotate(${angle}deg) scale(${scale + squash}, ${scale - squash})`,
+        transform: `translate(${from + (to - from) * progress}px, ${-height * lift}px) rotate(${angle}deg) scale(${scale + squash}, ${scale - squash})`,
         opacity: entrance && index === 0 ? Math.min(1, time * 3) : 1,
       })
     }
@@ -95,6 +102,10 @@ export function playMascotTravel(
   to: number,
   mode: 'enter' | 'replay' | 'walk' | 'leave' | 'return',
 ) {
+  if (!slot.animate || motionReduced()) {
+    stopMascotTravel(slot)
+    return
+  }
   const prior = travel.get(slot)
   const pose = getComputedStyle(slot)
   const start = {
@@ -103,8 +114,7 @@ export function playMascotTravel(
     offset: 0,
   }
   stopMascotTravel(slot)
-  if (!slot.animate || motionReduced()) return
-  const frames =
+  const frames: Keyframe[] =
     mode === 'return'
       ? [start, { transform: slot.style.transform || 'none', opacity: 1, offset: 1 }]
       : mascotHop(from, to, mode === 'enter' || mode === 'leave')
@@ -112,19 +122,22 @@ export function playMascotTravel(
   if (mode === 'leave') {
     frames.reverse()
     for (const frame of frames) frame.offset = 1 - frame.offset!
+  }
+  if (prior && (mode === 'walk' || mode === 'leave')) {
+    // Blend the sampled pose into the first crest instead of snapping to ground in one frame.
+    frames.splice(0, hopSamples / 2, { ...start, easing: 'ease-in-out' })
+  } else if (mode === 'leave') {
     frames[0] = start
   } else if (mode === 'replay') {
     for (const frame of frames) frame.offset = 0.22 + frame.offset! * 0.78
-    frames.unshift(start)
+    frames.unshift({ ...start, easing: 'ease-in-out' })
     duration = 1980
   } else if (mode === 'return') {
     duration = 360
-  } else if (prior && mode === 'walk') {
-    frames[0] = start
   }
   const animation = slot.animate(frames, {
     duration,
-    easing: 'linear',
+    easing: mode === 'return' ? 'cubic-bezier(0.22, 0.7, 0.25, 1)' : 'linear',
     fill: mode === 'leave' ? 'forwards' : 'none',
   })
   travel.set(slot, animation)
@@ -156,18 +169,18 @@ export function playMascotPoke(reverse: boolean, done: () => void) {
   document.body.append(flight)
   const x = to.x + to.width / 2 - from.x - from.width / 2
   const y = to.y + to.height / 2 - from.y - from.height / 2
-  const animation = flight.animate(
-    [
-      { opacity: 0.7, transform: 'translate(0, 0) scale(0.5)' },
-      {
-        opacity: 1,
-        transform: `translate(${x * 0.48}px, ${y * 0.48 - 14}px) scale(1.3)`,
-        offset: 0.48,
-      },
-      { opacity: 0.25, transform: `translate(${x}px, ${y}px) scale(0.65)` },
-    ],
-    { duration: 640, easing: 'cubic-bezier(0.45, 0, 0.85, 0.55)' },
-  )
+  const path = Array.from({ length: 9 }, (_, index) => {
+    const t = index / 8
+    const arc = 4 * t * (1 - t)
+    return {
+      opacity: 1 - (t < 0.5 ? 0.3 : 0.75) * (1 - arc),
+      transform: `translate(-50%, -50%) translate(${x * t}px, ${y * t - arc * 14}px) scale(${0.5 + 0.15 * t + arc * 0.725})`,
+    }
+  })
+  const animation = flight.animate(path, {
+    duration: 640,
+    easing: 'cubic-bezier(0.36, 0, 0.72, 0.5)',
+  })
   let cancelled = false
   void animation.finished.then(
     () => {

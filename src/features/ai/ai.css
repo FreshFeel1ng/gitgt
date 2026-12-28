@@ -56,16 +56,16 @@ button.ai-accent {
   display: inline-block;
 }
 [data-ai-transition='enable'][data-ai-enabled='true'] .ai-enabled-label {
-  animation: ai-label-color 620ms linear both;
+  animation: ai-label-color 620ms cubic-bezier(0.3, 0, 0.2, 1) both;
 }
 [data-ai-transition='disable'][data-ai-enabled='false'] .ai-enabled-label {
-  animation: ai-label-color 460ms linear reverse both;
+  animation: ai-label-color 460ms cubic-bezier(0.3, 0, 0.2, 1) reverse both;
 }
 [data-ai-transition='enable'][data-ai-enabled='true'] .ai-label-spark {
-  animation: ai-setting-spark 520ms 400ms ease-out both;
+  animation: ai-setting-spark 520ms 400ms var(--ease-islands) both;
 }
 [data-ai-transition='disable'][data-ai-enabled='false'] .ai-label-spark {
-  animation: ai-setting-spark 360ms ease-in reverse both;
+  animation: ai-setting-spark 360ms ease-out reverse both;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-reduce-motion='true'])
@@ -73,13 +73,6 @@ button.ai-accent {
     .ai-label-spark {
     display: inline-block;
   }
-}
-.ai-mascot {
-  transform: translate(0, 0);
-  transition:
-    transform 200ms ease-out,
-    box-shadow 140ms ease,
-    border-radius 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 .ai-footer-entry {
   box-shadow: 0 0 0 color-mix(in srgb, var(--ai-color) 0%, transparent);
@@ -172,22 +165,12 @@ button.ai-accent {
   transform: translateX(-100%);
   animation: ai-shimmer 1.6s linear infinite;
 }
-.ai-bubble.ai-closing {
-  animation: ai-bubble-leave 320ms cubic-bezier(0.7, 0, 0.84, 0) both;
-  pointer-events: none;
-}
-.ai-bubble {
-  transform-origin: 50% 100%;
-  animation: ai-bubble-arrive 360ms cubic-bezier(0.16, 1, 0.3, 1);
-  transition:
-    width 360ms cubic-bezier(0.16, 1, 0.3, 1),
-    height 360ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-radius 360ms cubic-bezier(0.16, 1, 0.3, 1);
-}
 .ai-bubble.ai-running {
   border-color: color-mix(in srgb, var(--ai-color) 68%, var(--c-border));
 }
 .ai-mascot {
+  transform-origin: 50% 75%;
+  transition: transform 200ms cubic-bezier(0.2, 0.75, 0.25, 1);
   position: relative;
   display: inline-flex;
   width: 28px;
@@ -239,8 +222,10 @@ button.ai-accent {
 }
 .ai-mascot:not(.ai-mascot--static):active {
   transform: scale(0.96);
+  transition-duration: var(--dur-fast);
 }
 .ai-mascot-portrait {
+  transition: filter var(--dur) var(--ease-islands);
   display: block;
   width: 26px;
   height: 26px;
@@ -267,16 +252,12 @@ button.ai-accent {
   color: var(--ai-motion-color, var(--c-accent));
   font-size: var(--text-2xs);
   pointer-events: none;
-  animation: ai-caption-in 170ms ease-out both;
+  animation: ai-caption-in 170ms var(--ease-islands);
 }
 @keyframes ai-caption-in {
   from {
     opacity: 0;
-    transform: translateY(3px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
+    transform: translateY(3px) scale(0.98);
   }
 }
 .ai-mascot-fallback {
@@ -298,11 +279,11 @@ button.ai-accent {
 @keyframes ai-setting-spark {
   0% {
     opacity: 0;
-    transform: scale(0.55) rotate(-24deg);
+    transform: scale(0.65) rotate(-18deg);
   }
   65% {
     opacity: 1;
-    transform: scale(1.24) rotate(9deg);
+    transform: scale(1.12) rotate(6deg);
   }
   100% {
     opacity: 1;
@@ -310,35 +291,17 @@ button.ai-accent {
   }
 }
 @keyframes ai-shimmer {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(100%);
-  }
-}
-@keyframes ai-bubble-arrive {
-  0% {
-    opacity: 0.35;
-    transform: translateX(-50%) scale(0.94);
-    clip-path: inset(calc(100% - 24px) calc(50% - 20px) -8px round 22px);
-  }
-  100% {
-    opacity: 1;
-    transform: translateX(-50%) scale(1);
-    clip-path: inset(-34px round 8px);
-  }
-}
-@keyframes ai-bubble-leave {
-  0% {
-    opacity: 1;
-    transform: translateX(-50%) scale(1);
-    clip-path: inset(-34px round 8px);
-  }
+  0%,
   100% {
     opacity: 0;
-    transform: translateX(-50%) scale(0.94);
-    clip-path: inset(calc(100% - 24px) calc(50% - 20px) -8px round 22px);
+  }
+  30%,
+  60% {
+    opacity: 0.9;
+  }
+  85%,
+  100% {
+    transform: translateX(100%);
   }
 }
 @keyframes ai-mascot-beam {
@@ -394,15 +357,17 @@ button.ai-accent {
   cursor: pointer;
   overflow: hidden;
   transition:
-    transform 200ms cubic-bezier(0.18, 1.5, 0.42, 1),
-    box-shadow 140ms ease;
+    transform 200ms cubic-bezier(0.2, 0.85, 0.28, 1.08),
+    background-color var(--dur-fast) var(--ease-islands),
+    border-radius var(--dur) var(--ease-islands),
+    box-shadow var(--dur) var(--ease-islands);
 }
 .ai-footer-entry:hover,
 .ai-small:hover {
   background-color: var(--c-hover);
 }
 .ai-busy {
-  animation: ai-pulse 1.5s ease-in-out infinite;
+  animation: ai-pulse 1.6s ease-in-out infinite;
 }
 .ai-waiting {
   display: inline-flex;
@@ -427,8 +392,8 @@ button.ai-accent {
   }
 }
 @keyframes ai-pulse {
-  50% {
-    opacity: 0.68;
+  45% {
+    opacity: 0.74;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -442,7 +407,19 @@ button.ai-accent {
   z-index: 229;
   bottom: 58px;
   left: 50%;
+  --ai-panel-duration: 360ms;
+  --ai-panel-ease: cubic-bezier(0.19, 0.78, 0.23, 1);
+  --ai-capsule: inset(calc(100% - 24px) calc(50% - 20px) -8px round 22px);
   transform: translateX(-50%);
+  transform-origin: 50% 100%;
+  clip-path: inset(-64px round 8px);
+  transition:
+    clip-path var(--ai-panel-duration) var(--ai-panel-ease),
+    transform var(--ai-panel-duration) var(--ai-panel-ease),
+    opacity var(--ai-fade, var(--dur) var(--ease-islands)),
+    width var(--ai-panel-duration) var(--ai-panel-ease),
+    height var(--ai-panel-duration) var(--ai-panel-ease),
+    border-color var(--dur) var(--ease-islands);
   width: min(460px, calc(100vw - 24px));
   height: min(550px, calc(100vh - 106px));
   min-height: 200px;
@@ -456,9 +433,53 @@ button.ai-accent {
   font-size: 12px;
   --ai-user-fg: color-mix(in srgb, var(--c-fg) 85%, black);
 }
+/* Transitions reverse from the visible pose when a pending close is cancelled. */
+.ai-bubble.ai-closing {
+  --ai-panel-duration: 320ms;
+  --ai-panel-ease: cubic-bezier(0.4, 0, 0.32, 1);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) scale(0.98);
+  clip-path: var(--ai-capsule);
+  --ai-fade: var(--ai-panel-duration) cubic-bezier(0.72, 0, 0.9, 0.55);
+}
+@starting-style {
+  .ai-bubble {
+    opacity: 0;
+    transform: translateX(-50%) scale(0.98);
+    clip-path: var(--ai-capsule);
+  }
+}
 .ai-bubble.ai-expanded {
   width: min(860px, calc(100vw - 24px));
   height: min(760px, calc(100vh - 92px));
+}
+.ai-chat-search,
+.ai-reply-target,
+.ai-queue > div,
+.ai-attachment,
+.ai-jump-end,
+.ai-usage-panel,
+.ai-decision,
+.ai-waiting {
+  animation: surface-enter var(--dur) var(--ease-islands);
+}
+.ai-small,
+.ai-usage-button,
+.ai-settings-detail summary,
+.ai-provider-tab,
+.ai-icon-choice {
+  transition:
+    background-color var(--dur-fast) var(--ease-islands),
+    color var(--dur-fast) var(--ease-islands),
+    border-color var(--dur-fast) var(--ease-islands);
+}
+.ai-small > svg,
+.ai-disclosure-chevron {
+  transition: transform var(--dur) var(--ease-islands);
+}
+.ai-reply-target .ai-small[aria-expanded='true'] > svg {
+  transform: rotate(180deg);
 }
 .ai-chat-search {
   margin: 6px 8px 0;
@@ -556,11 +577,17 @@ button.ai-accent {
   vertical-align: text-bottom;
   background: var(--ai-color);
   box-shadow: 0 0 7px var(--ai-color);
-  animation: ai-caret-blink 1s steps(2, end) infinite;
+  animation: ai-caret-blink 1s ease-in-out infinite;
 }
 @keyframes ai-caret-blink {
-  50% {
-    opacity: 0;
+  0%,
+  30%,
+  100% {
+    opacity: 1;
+  }
+  60%,
+  70% {
+    opacity: 0.18;
   }
 }
 .ai-task-label {
@@ -958,9 +985,6 @@ button.ai-accent {
   background: var(--c-hover);
   color: var(--c-fg);
 }
-.ai-settings-detail[open] > summary svg {
-  transform: rotate(90deg);
-}
 .ai-settings-detail > :not(summary) {
   margin: 6px 12px;
 }
@@ -1040,9 +1064,6 @@ button.ai-accent {
   transform: rotate(-90deg);
 }
 .ai-settings-detail[open] > summary .ai-disclosure-chevron {
-  transform: none;
-}
-.ai-settings-detail[open] > summary svg {
   transform: none;
 }
 .ai-picker {
@@ -1305,7 +1326,7 @@ body:has(#app[data-runtime-visible='false'])
 
 .ai-mascot-travel[data-gesture] {
   transform-origin: center bottom;
-  animation: ai-gesture 840ms ease-in-out;
+  animation: ai-gesture 840ms cubic-bezier(0.35, 0, 0.25, 1);
 }
 .ai-mascot-travel[data-gesture='nod'] {
   --gesture-start: rotate(7deg);
@@ -1349,10 +1370,10 @@ body:has(#app[data-runtime-visible='false'])
   100% {
     transform: none;
   }
-  32% {
+  30% {
     transform: var(--gesture-start);
   }
-  67% {
+  65% {
     transform: var(--gesture-end);
   }
 }

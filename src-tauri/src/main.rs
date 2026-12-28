@@ -178,6 +178,7 @@ fn main() {
                 eprintln!("Could not initialize the local error log: {error}");
             }
             commands::git_command_history::initialize(app.handle());
+            commands::git_merge_preview::sweep(app.handle());
             app.set_menu(native_menu::build(
                 app.handle(),
                 &native_menu::MenuLabels::default(),
@@ -391,10 +392,15 @@ fn main() {
             commands::git_environment::git_ssh_info,
             commands::git_graph::git_cancel_read,
             commands::git_graph::git_graph_page,
+            commands::git_code_search::git_code_search,
             commands::git_graph::git_graph_locate,
             commands::git_graph::git_branch_tip,
             commands::git_graph::git_graph_detail,
             commands::git_graph::git_graph_files,
+            commands::git_comparison::git_comparison_files,
+            commands::git_comparison::git_comparison_commits,
+            commands::git_comparison::git_comparison_diff,
+            commands::git_comparison::git_comparison_image,
             commands::git_graph::git_graph_diff,
             commands::git_graph::git_graph_blame,
             commands::git_graph_actions::git_checkout_branches,
@@ -434,6 +440,7 @@ fn main() {
             commands::git_tags::git_tag_action,
             commands::git_ui::git_repository_refs,
             commands::git_branch_page::git_branch_page,
+            commands::git_tracking::git_tracking_commits,
             commands::git_ui::git_pull_selection,
             commands::git_ui::git_push_selection,
             commands::git_ui::git_delete_selection,
@@ -449,6 +456,7 @@ fn main() {
             commands::git_ui::git_rename_branch,
             commands::git_ui::git_delete_branch,
             commands::git_ui::git_integrate_branch,
+            commands::git_merge_preview::git_merge_preview,
             commands::project_tools::project_open_directory,
             commands::project_tools::git_reveal_file,
             commands::project_tools::git_file_exists,
@@ -536,6 +544,7 @@ fn main() {
                 let _ = window_activation::activate(app, "main");
             }
             tauri::RunEvent::Exit => {
+                commands::git_merge_preview::shutdown(app);
                 commands::ai::cancel_owner(None);
                 app.state::<state::AppState>().cleanup_external_files();
                 app.state::<state::AppState>().quick_look.close(None);

@@ -3,7 +3,56 @@ import { createRoot } from 'react-dom/client'
 import { it, expect, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { installTooltips } from '../../../shared/tooltip'
 import { ContextMenu } from './ContextMenu'
+
+it('keeps the next menu item visible and only repeats clipped preview text', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+  vi.useFakeTimers()
+  const renderer = createRoot(document.createElement('div'))
+  const controller = new AbortController()
+  installTooltips(controller.signal)
+  try {
+    await act(async () =>
+      renderer.render(
+        <ContextMenu
+          x={20}
+          y={20}
+          focusFirstOnOpen
+          tooltipOnOverflowOnly
+          onClose={() => {}}
+          items={['First', 'Second'].map((label) => ({
+            label,
+            description: 'Author and date',
+            onClick: () => {},
+          }))}
+        />,
+      ),
+    )
+    const first = document.querySelector<HTMLButtonElement>('[data-menu-index]')!
+    const tooltip = () => document.querySelector('[role="tooltip"]')?.textContent
+    vi.advanceTimersByTime(500)
+    expect(tooltip()).toBeUndefined()
+    for (const child of first.querySelectorAll<HTMLElement>('.truncate,.git-label-two')) {
+      const hover = () => {
+        child.dispatchEvent(new Event('pointerover', { bubbles: true }))
+        vi.advanceTimersByTime(500)
+      }
+      hover()
+      expect(tooltip()).toBeUndefined()
+      child.style.textOverflow = 'ellipsis'
+      Object.defineProperties(child, { scrollWidth: { value: 100 }, clientWidth: { value: 40 } })
+      hover()
+      expect(tooltip()).toBe(child.textContent)
+      child.dispatchEvent(new MouseEvent('pointerout', { bubbles: true }))
+    }
+  } finally {
+    controller.abort()
+    await act(async () => renderer.unmount())
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
 
 it('keeps keyboard focus rings inside scrollable menu rows', () => {
   const styles = readFileSync(resolve(process.cwd(), 'src/styles.css'), 'utf8')

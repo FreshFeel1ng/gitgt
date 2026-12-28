@@ -10,7 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     io::{BufRead, BufReader, Cursor, Read, Write},
     path::Path,
     process::{Command, Stdio},
@@ -83,8 +83,59 @@ pub struct GitReadJob {
     pub root: String,
     pub cancel: AtomicBool,
 }
+type ReadKey = (String, String);
+const EARLY_CANCEL_LIMIT: usize = 128;
+
+#[derive(Default)]
+pub struct GitReads {
+    pub active: HashMap<ReadKey, Arc<GitReadJob>>,
+    // A synchronous cancel IPC may run before an async command reaches registration.
+    // Store only request identities, under the same lock as the active jobs.
+    cancelled: VecDeque<(Instant, ReadKey)>,
+}
+
+impl GitReads {
+    fn prune(&mut self) {
+        let ttl = Duration::from_secs(limits().read_timeout_seconds);
+        while self
+            .cancelled
+            .front()
+            .is_some_and(|(at, _)| at.elapsed() >= ttl)
+        {
+            self.cancelled.pop_front();
+        }
+    }
+
+    fn cancel(&mut self, owner: &str, id: String) {
+        if id.is_empty() || id.len() > 160 {
+            return;
+        }
+        let key = (owner.to_owned(), id);
+        if let Some(job) = self.active.get(&key) {
+            job.cancel.store(true, Ordering::Relaxed);
+            return;
+        }
+        // The UI uses a UUID (optionally prefixed) for each request. Do not carry
+        // a late stop over to the next use of a reusable legacy identifier.
+        if !key
+            .1
+            .rsplit(':')
+            .next()
+            .is_some_and(|s| uuid::Uuid::try_parse(s).is_ok())
+        {
+            return;
+        }
+        self.prune();
+        self.cancelled.retain(|(_, old)| old != &key);
+        if self.cancelled.len() >= EARLY_CANCEL_LIMIT {
+            self.cancelled.pop_front();
+        }
+        self.cancelled.push_back((Instant::now(), key));
+    }
+}
+
 pub fn cancel_matching(state: &AppState, owner: &str, root: Option<&str>) {
-    for job in state.git_reads.lock().values() {
+    for job in state.git_reads.lock().active.values() {
         if job.owner == owner
             && root.is_none_or(|root| paths::same_path(Path::new(&job.root), Path::new(root)))
         {
@@ -94,12 +145,13 @@ pub fn cancel_matching(state: &AppState, owner: &str, root: Option<&str>) {
 }
 pub(super) struct ReadGuard<'a> {
     state: &'a AppState,
-    key: String,
+    key: ReadKey,
     pub(super) job: Arc<GitReadJob>,
 }
 impl Drop for ReadGuard<'_> {
     fn drop(&mut self) {
-        let mut jobs = self.state.git_reads.lock();
+        let mut reads = self.state.git_reads.lock();
+        let jobs = &mut reads.active;
         if jobs
             .get(&self.key)
             .is_some_and(|job| Arc::ptr_eq(job, &self.job))
@@ -114,12 +166,26 @@ pub(super) fn register_read_job<'a>(
     root: &str,
     id: &str,
 ) -> AppResult<ReadGuard<'a>> {
+    register_for_owner(state, window.label(), root, id)
+}
+
+fn register_for_owner<'a>(
+    state: &'a AppState,
+    owner: &str,
+    root: &str,
+    id: &str,
+) -> AppResult<ReadGuard<'a>> {
     if id.is_empty() || id.len() > 160 {
         return Err(AppError::c("git.invalidQuery"));
     }
-    let owner = window.label().to_owned();
-    let key = format!("{owner}:{id}");
-    let mut jobs = state.git_reads.lock();
+    let key = (owner.to_owned(), id.to_owned());
+    let mut reads = state.git_reads.lock();
+    reads.prune();
+    if let Some(index) = reads.cancelled.iter().position(|(_, old)| old == &key) {
+        reads.cancelled.remove(index);
+        return Err(AppError::c("git.readCancelled"));
+    }
+    let jobs = &mut reads.active;
     if let Some(old) = jobs.remove(&key) {
         old.cancel.store(true, Ordering::Relaxed);
     }
@@ -127,14 +193,12 @@ pub(super) fn register_read_job<'a>(
         return Err(AppError::c("git.readBusy"));
     }
     let job = Arc::new(GitReadJob {
-        owner,
+        owner: owner.to_owned(),
         root: root.into(),
         cancel: AtomicBool::new(false),
     });
     jobs.insert(key.clone(), job.clone());
-    drop(jobs);
-    let guard = ReadGuard { state, key, job };
-    Ok(guard)
+    Ok(ReadGuard { state, key, job })
 }
 pub(super) fn read_job<'a>(
     state: &'a AppState,
@@ -151,13 +215,7 @@ pub(super) fn read_job<'a>(
 
 #[tauri::command]
 pub fn git_cancel_read(state: State<'_, AppState>, window: Window, request_id: String) {
-    if let Some(job) = state
-        .git_reads
-        .lock()
-        .get(&format!("{}:{request_id}", window.label()))
-    {
-        job.cancel.store(true, Ordering::Relaxed);
-    }
+    state.git_reads.lock().cancel(window.label(), request_id);
 }
 pub(super) fn valid_sha(sha: &str) -> AppResult<()> {
     if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|c| c.is_ascii_hexdigit()) {
@@ -348,6 +406,29 @@ fn read_stdout<R: Read, T>(
         captured: record.then_some(&mut captured),
     });
     (output, captured)
+}
+/// Local previews must never initiate a partial-clone fetch, even with an older Git.
+pub(super) fn local_git(root: &str) -> Command {
+    let mut command = git_cmd(root);
+    command
+        .env("GIT_NO_LAZY_FETCH", "1")
+        .env("GIT_ALLOW_PROTOCOL", "");
+    command
+}
+pub(super) fn local_bounded(
+    root: &str,
+    args: &[&str],
+    cap: usize,
+    cancel: &AtomicBool,
+) -> AppResult<Vec<u8>> {
+    run_command(
+        local_git(root).args(args),
+        root,
+        &strings(args),
+        cap,
+        Some(cancel),
+        None,
+    )
 }
 pub(super) fn bounded(
     root: &str,
@@ -756,6 +837,18 @@ pub struct GraphQuery {
     pub total: Option<usize>,
     #[serde(default)]
     pub remote_source: Option<String>,
+    // Only the explicit, bounded code search endpoint can opt into reading blobs.
+    #[serde(skip)]
+    pub(super) pickaxe: Option<String>,
+}
+impl GraphQuery {
+    fn command(&self, root: &str) -> Command {
+        if self.pickaxe.is_some() {
+            local_git(root)
+        } else {
+            git_cmd(root)
+        }
+    }
 }
 const MAX_GRAPH_LAYOUT_SEED_COMMITS: usize = 10_000;
 const SEED_ENTRY_OVERHEAD: usize = 32;
@@ -791,7 +884,7 @@ fn read_refs(
         "refs/tags",
         "refs/gitgt/remote-tags",
     ]);
-    let mut command = git_cmd(root);
+    let mut command = query.command(root);
     command.args(&args);
     let max = profile(query.light).refs;
     let byte_cap = profile(query.light).output_bytes;
@@ -1035,7 +1128,7 @@ fn walk(
     locate: Option<&str>,
     input: Option<&[u8]>,
 ) -> AppResult<(Vec<GraphCommit>, bool, usize)> {
-    let mut command = git_cmd(root);
+    let mut command = query.command(root);
     command.args(args);
     let enough = Arc::new(AtomicBool::new(false));
     let done = enough.clone();
@@ -1269,7 +1362,7 @@ fn read_graph_page_with_refs(
     let (mut commits, more, _) = if query.limit == 0 {
         (vec![], false, 0)
     } else {
-        if query.search.is_empty() {
+        if query.search.is_empty() && query.pickaxe.is_none() {
             // Let Git skip object formatting for older commits; readers see only this page.
             let mut page_args = args.clone();
             page_args.insert(1, format!("--skip={}", query.offset));
@@ -1344,6 +1437,19 @@ fn graph_log_args(
         "--format=%H%x00%P%x00%an%x00%ae%x00%ct%x00%s%x00%B%x00%D%x00"
     };
     let mut args = strings(&["log", "--date-order", "--no-show-signature", format]);
+    if let Some(pickaxe) = &query.pickaxe {
+        // Git's --skip counts revisions before pickaxe filtering. Skip *matches*
+        // in walk instead, stopping at a single lookahead hit without counting history.
+        args.extend(strings(&[
+            "--no-textconv",
+            "--no-ext-diff",
+            "--no-patch",
+            "--no-notes",
+            "--find-renames=100%",
+        ]));
+        args.push(format!("--max-count={}", query.offset + query.limit + 1));
+        args.push(pickaxe.clone());
+    }
     if !query.search.is_empty() {
         args.extend(strings(&["--decorate=full", "--decorate-refs=refs/tags/*"]));
     }
@@ -2241,6 +2347,59 @@ mod tests {
     use super::*;
 
     #[test]
+    fn early_cancellation_is_once_per_window_and_request_even_when_repeated() {
+        let state = AppState::default();
+        for prefix in ["merge-preview:", "code-search:", "preview:", ""] {
+            let id = format!("{prefix}{}", uuid::Uuid::new_v4());
+            for _ in 0..2 {
+                state.git_reads.lock().cancel("one", id.clone());
+            }
+            let other = register_for_owner(&state, "two", "/repo", &id).unwrap();
+            let next =
+                register_for_owner(&state, "one", "/repo", &uuid::Uuid::new_v4().to_string())
+                    .unwrap();
+            assert!(matches!(
+                register_for_owner(&state, "one", "/repo", &id),
+                Err(error) if error.code == "git.readCancelled"
+            ));
+            let active = register_for_owner(&state, "one", "/repo", &id).unwrap();
+            state.git_reads.lock().cancel("one", id.clone());
+            assert!(active.job.cancel.load(Ordering::Relaxed));
+            assert!(!other.job.cancel.load(Ordering::Relaxed));
+            assert!(!next.job.cancel.load(Ordering::Relaxed));
+            let replacement = register_for_owner(&state, "one", "/repo", &id).unwrap();
+            drop(active);
+            assert!(!replacement.job.cancel.load(Ordering::Relaxed));
+            state.git_reads.lock().cancel("one", id);
+            assert!(replacement.job.cancel.load(Ordering::Relaxed));
+        }
+        assert!(state.git_reads.lock().active.is_empty());
+    }
+
+    #[test]
+    fn unmatched_cancels_expire_stay_bounded_and_ignore_reusable_ids() {
+        let state = AppState::default();
+        let id = |i: usize| format!("merge-preview:{}", uuid::Uuid::from_u128(i as u128));
+        {
+            let mut reads = state.git_reads.lock();
+            for i in 0..=EARLY_CANCEL_LIMIT {
+                reads.cancel("one", id(i));
+            }
+            reads.cancel("one", "legacy".into());
+            assert_eq!(reads.cancelled.len(), EARLY_CANCEL_LIMIT);
+            reads.cancelled.front_mut().unwrap().0 -=
+                Duration::from_secs(limits().read_timeout_seconds);
+        }
+        for allowed in [id(0), id(1), "legacy".into()] {
+            assert!(register_for_owner(&state, "one", "/repo", &allowed).is_ok());
+        }
+        assert!(matches!(
+            register_for_owner(&state, "one", "/repo", &id(2)),
+            Err(error) if error.code == "git.readCancelled"
+        ));
+    }
+
+    #[test]
     fn silent_and_recorded_reads_deliver_the_same_stream_with_only_a_bounded_history_prefix() {
         let limit = super::super::git_command_history::capture_limit();
         for size in [0, 1, limit, limit * 2 + 1] {
@@ -2420,6 +2579,7 @@ mod tests {
     }
     fn query(scope: &str) -> GraphQuery {
         GraphQuery {
+            pickaxe: None,
             scope: scope.into(),
             remote_source: None,
             related_remotes: false,

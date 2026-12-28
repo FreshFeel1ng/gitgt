@@ -59,7 +59,7 @@ pub struct AppState {
     config_files: Mutex<HashSet<PathBuf>>,
     external_files: Mutex<VecDeque<PathBuf>>,
     pub tasks: Mutex<HashMap<String, Arc<crate::commands::tasks::TaskProcess>>>,
-    pub git_reads: Mutex<HashMap<String, Arc<crate::commands::git_graph::GitReadJob>>>,
+    pub git_reads: Mutex<crate::commands::git_graph::GitReads>,
 }
 impl AppState {
     pub fn retain_external_file(&self, directory: PathBuf) {
@@ -81,7 +81,7 @@ impl AppState {
         let _ = crate::commands::git_file_open::remove_temporary(directory);
     }
     pub fn forget_repository(&self, root: &Path) {
-        for job in self.git_reads.lock().values() {
+        for job in self.git_reads.lock().active.values() {
             if same_path(Path::new(&job.root), root) {
                 job.cancel.store(true, Ordering::Relaxed);
             }

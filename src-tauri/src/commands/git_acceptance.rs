@@ -159,6 +159,7 @@ fn history(
 }
 fn graph_query(scope: &str, offset: usize, snapshot: Option<String>) -> git_graph::GraphQuery {
     git_graph::GraphQuery {
+        pickaxe: None,
         scope: scope.into(),
         remote_source: None,
         related_remotes: false,
@@ -694,10 +695,10 @@ fn ds_web_native_worktree_lifecycle_and_guards() {
         root: canonical_default.to_string_lossy().into_owned(),
         cancel: AtomicBool::new(false),
     });
-    state
-        .git_reads
-        .lock()
-        .insert("acceptance-worktree-read".into(), read.clone());
+    state.git_reads.lock().active.insert(
+        (read.owner.clone(), "acceptance-worktree-read".into()),
+        read.clone(),
+    );
     let dirty = Path::new(&default.path).join(local_file);
     let mut text = std::fs::read_to_string(&dirty).unwrap();
     text.push_str("\n// isolated worktree acceptance\n");

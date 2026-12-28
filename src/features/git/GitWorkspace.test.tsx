@@ -1,3 +1,4 @@
+import { forgetGitGraph, gitGraphJumpTargets } from './lib/gitGraphState'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -262,6 +263,169 @@ it('locates a sidebar local branch on click and checks it out directly on double
   expect(api.gitCheckout).toHaveBeenCalledWith(root, 'feature', 'local')
   expect(api.gitCheckout).toHaveBeenCalledOnce()
   expect(useUi.getState().confirmReq).toBeNull()
+})
+const trackingPage = {
+  upstream: 'origin/feature',
+  snapshot: 'at-open',
+  commits: [{ sha: 'd'.repeat(40), author: 'Author', time: 10, subject: 'Only on this side' }],
+  hasMore: false,
+}
+function trackingButton(direction: 'ahead' | 'behind') {
+  return host.querySelector<HTMLButtonElement>(`button[data-tracking="${direction}"]`)!
+}
+const trackingMenu = () => document.querySelector<HTMLElement>('[data-context-menu]')
+async function mountTrackingBranch() {
+  vi.spyOn(api, 'gitWorktreeList').mockResolvedValue([])
+  const data = useGit.getState().branches[root]!
+  useGit.setState({
+    branches: {
+      [root]: {
+        ...data,
+        branches: data.branches.map((b) => (b.current ? b : { ...b, ahead: 2, behind: 1 })),
+      },
+    },
+  })
+  await act(async () =>
+    renderer.render(
+      <GitWorkspace root={root} name="Repo" onWorktree={() => {}} onSettings={() => {}} />,
+    ),
+  )
+}
+it('delays a sidebar hover, keeps the menu interactive and releases it on leave without stealing focus', async () => {
+  const read = vi.spyOn(api, 'gitTrackingCommits').mockResolvedValue(trackingPage)
+  await mountTrackingBranch()
+  vi.useFakeTimers()
+  const source = host.querySelector<HTMLButtonElement>('button[title="feature"]')!
+  const trigger = trackingButton('ahead')
+  source.focus()
+  const point = (node: Element, enter: boolean) =>
+    node.dispatchEvent(new MouseEvent(enter ? 'mouseover' : 'mouseout', { bubbles: true }))
+  await act(async () => {
+    point(trigger, true)
+    vi.advanceTimersByTime(50)
+    point(trigger, false)
+    vi.advanceTimersByTime(500)
+  })
+  expect(read).not.toHaveBeenCalled()
+  await act(async () => {
+    point(trigger, true)
+    vi.advanceTimersByTime(350)
+  })
+  expect(read).toHaveBeenCalledTimes(1)
+  expect(document.activeElement).toBe(source)
+  const menu = trackingMenu()!
+  expect(menu.textContent).toContain(trackingPage.commits[0].subject)
+  await act(async () => {
+    point(trigger, false)
+    vi.advanceTimersByTime(60)
+    point(menu, true)
+    vi.advanceTimersByTime(500)
+  })
+  expect(trackingMenu()).toBe(menu)
+  await act(async () => {
+    point(menu, false)
+    vi.advanceTimersByTime(500)
+  })
+  expect(trackingMenu()).toBeNull()
+  expect(api.gitCheckout).not.toHaveBeenCalled()
+  expect(api.gitBranchTip).not.toHaveBeenCalled()
+})
+it.each(['ahead', 'behind'] as const)(
+  'previews %s only on demand and jumps to the chosen commit without checkout',
+  async (direction) => {
+    const read = vi.spyOn(api, 'gitTrackingCommits').mockResolvedValue(trackingPage)
+    await mountTrackingBranch()
+    expect(read).not.toHaveBeenCalled()
+    const trigger = trackingButton(direction)
+    await act(async () => trigger.click())
+    expect(read).toHaveBeenCalledWith(root, expect.any(String), 'feature', direction, 0, '')
+    expect(trackingMenu()?.getAttribute('aria-label')).toBe(
+      t('git.tracking.exclusive', {
+        source: direction === 'ahead' ? 'feature' : 'origin/feature',
+        target: direction === 'ahead' ? 'origin/feature' : 'feature',
+      }),
+    )
+    expect(trackingMenu()?.textContent).toContain('Only on this side')
+    const locate = vi.fn()
+    window.addEventListener('git:graph-jump', locate)
+    try {
+      await act(async () => trackingMenu()!.querySelector('button')!.click())
+      expect(locate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          detail: expect.objectContaining({ root, sha: trackingPage.commits[0].sha }),
+        }),
+      )
+      expect(trackingMenu()).toBeNull()
+      expect(api.gitCheckout).not.toHaveBeenCalled()
+      expect(api.gitBranchTip).not.toHaveBeenCalled()
+    } finally {
+      window.removeEventListener('git:graph-jump', locate)
+      forgetGitGraph(root)
+    }
+  },
+)
+it('keeps the chosen tracking commit when a previous branch lookup finishes late', async () => {
+  let finish!: (sha: string) => void
+  vi.mocked(api.gitBranchTip).mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  vi.spyOn(api, 'gitTrackingCommits').mockResolvedValue(trackingPage)
+  await mountTrackingBranch()
+  try {
+    await act(async () => host.querySelector<HTMLButtonElement>('button[title="feature"]')!.click())
+    await act(async () => trackingButton('behind').click())
+    await act(async () => trackingMenu()!.querySelector('button')!.click())
+    expect(api.gitCancelRead).toHaveBeenCalledWith(vi.mocked(api.gitBranchTip).mock.calls[0][2])
+    await act(async () => finish(head))
+    expect(gitGraphJumpTargets.get(root)).toBe(trackingPage.commits[0].sha)
+  } finally {
+    forgetGitGraph(root)
+  }
+})
+it('pins tracking pages to the opening snapshot and retries stale results from the beginning', async () => {
+  const read = vi
+    .spyOn(api, 'gitTrackingCommits')
+    .mockResolvedValueOnce({ ...trackingPage, hasMore: true })
+    .mockRejectedValueOnce('Reference moved')
+    .mockResolvedValueOnce(trackingPage)
+  await mountTrackingBranch()
+  await act(async () => trackingButton('ahead').click())
+  await act(async () => trackingMenu()!.querySelectorAll('button')[1].click())
+  expect(read.mock.calls[1].slice(4)).toEqual([1, trackingPage.snapshot])
+  expect(trackingMenu()?.textContent).toContain('Reference moved')
+  expect(trackingMenu()?.textContent).not.toContain('Only on this side')
+  await act(async () => trackingMenu()!.querySelector('button')!.click())
+  expect(read.mock.calls[2].slice(4)).toEqual([0, ''])
+  expect(trackingMenu()?.textContent).toContain('Only on this side')
+  await act(async () =>
+    document.activeElement!.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }),
+    ),
+  )
+  expect(document.activeElement).toBe(trackingButton('ahead'))
+  expect(trackingMenu()).toBeNull()
+})
+it('cancels abandoned tracking reads and ignores late pages', async () => {
+  let finish!: (page: typeof trackingPage) => void
+  const read = vi
+    .spyOn(api, 'gitTrackingCommits')
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    .mockResolvedValueOnce({ ...trackingPage, commits: [] })
+  await mountTrackingBranch()
+  await act(async () => trackingButton('ahead').click())
+  await act(async () => trackingButton('behind').click())
+  expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[0][1])
+  await act(async () => finish(trackingPage))
+  expect(trackingMenu()?.textContent).toContain(t('git.graph.empty'))
+  expect(trackingMenu()?.textContent).not.toContain('Only on this side')
 })
 it('checks out a sidebar local branch directly from its context menu', async () => {
   await act(async () =>

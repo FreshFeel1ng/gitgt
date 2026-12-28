@@ -11,6 +11,54 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI and Git motion
+
+An isolated optimized Apple Silicon macOS build used a simulated Agent and two disposable
+repositories. The conversation retained its content through resizing and a rapid close/reopen.
+Expanding and removing a quote returned focus to the composer on removal. A streamed reply
+displayed its complete emoji sequence. MeiMei reopened the panel with reduced motion enabled.
+The sidebar preview returned keyboard focus to the count on Escape. Code search displayed ten
+matches and appended ten more. The worktree comparison included an untracked file. Expanding and
+collapsing the two predicted conflicts followed by cancellation left the preview cache empty.
+Conflict navigation moved from alpha.txt to beta.txt and back. Both repositories retained their
+original status, refs and object statistics. No live Agent call or frame-rate measurement was made.
+
+A separate headless Chromium fixture sampled the window glow and border at 21 points in each
+of the light and dark themes. It checked synchronized movement, transparent loop endpoints,
+click-through, activation over an existing loading effect, pause on hide, reduced motion and
+cleanup. This fixture measured CSS state, not rendering throughput.
+
+## History search feedback and submission
+
+On Apple Silicon macOS an isolated optimized build opened a disposable repository with 3,000
+commits. Clicking the accented magnifier before the clock and pressing Enter returned the same
+first ten matches. Selecting a recent code query filled the input without running a search.
+Escape after a button click preserved the previous results. Normal search still filtered while
+typing and its recent list contained only the normal query. Repository status, refs and object
+statistics matched the initial snapshot after exit. Deferred-response component tests checked
+the loading indicator inside each search field, duplicate submission prevention, late responses
+and the separate paging indicator.
+
+## Pending commits, comparisons, merge prediction and code history
+
+On Apple Silicon macOS an optimized build with a separate identifier opened two disposable Git
+repositories and a local upstream. Hovering over the sidebar count showed the two outgoing commits.
+Opening the other count showed the single incoming commit. Selecting an entry located its SHA.
+The comparison dialog showed two selected commits, branches in both directions, their exclusive
+commits, a working copy with an untracked file, and two tags. Closing it kept the history selection.
+
+The Merge dialog predicted both conflicting paths. The test cancelled the dialog, then navigated
+between those files in a separate, already conflicted checkout. Both index entries remained
+unmerged. The object counts were unchanged and the merge preview directory was empty on exit.
+Remote synchronization populated the fixture's missing origin/HEAD. Removing that temporary
+symbolic reference restored both repositories' original refs and status.
+
+The 43-match fixture exercised literal search, manual paging through the fifth page and back,
+branch choices after page eviction, a ten-result regular expression page and Escape cancellation.
+Single clicks showed details. Double clicks in both search modes cleared the unlocked search and
+selected the intended SHA. A focused regression test covers suppressing redundant menu tooltips
+observed during this pass. Windows and Intel Mac GUI acceptance remain untested for these changes.
+
 ## Conflict block navigation and copying commit messages
 
 The local source gate passed 826 frontend, 55 script and 323 ordinary native tests on Apple

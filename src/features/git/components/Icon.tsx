@@ -23,6 +23,7 @@ export type IconName =
   | 'terminal'
   | 'terminal-panel'
   | 'search'
+  | 'code'
   | 'eye'
   | 'edit'
   | 'lock'
@@ -277,6 +278,7 @@ const shapes: Record<IconName, ReactNode> = {
       <path d="M15.5 15.5 20 20" />
     </>
   ),
+  code: <path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 4l-4 16" />,
   edit: (
     <>
       <path d="m15 4 5 5M4 20l4-1L20 7a2 2 0 0 0-5-5L3 14z" />

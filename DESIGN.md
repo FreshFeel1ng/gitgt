@@ -106,7 +106,9 @@ sparkle icon. Success, warning and danger retain their own semantic styling for 
 
 AI motion uses one shared policy. `data-reduce-motion="true"` and the system reduced-motion media query suppress shimmer, border beams, magnetic offsets, spring overshoot, typewriter tails, mascot antics and one-shot activation bursts while keeping state, color and focus changes visible. Motion uses CSS/Web Animations and bounded frame callbacks. Do not add a general animation runtime for isolated controls.
 
-The AI activation burst uses a warm accent sweep along the application's outer frame and a short title sparkle synchronized with the AI switch. The AI trigger uses a 0.96 press scale, shallow inset shadow and a 300–400ms capsule-to-panel transition in both directions without magnetic displacement. Active tasks use a 1.5–2s shimmer and a 2.8s border beam, while the AI dialog keeps a static emphasized border. 小美's first appearance uses a bounded linear hop from the footer center to the version area. While the window is active, local face and nose variants rotate on a bounded timer or operation state change, with a short linear hop to a new resting point in the free footer space. The dialog mirrors the footer character. Activation replays the introduction and disabling the character reverses it. Interrupted movement continues from the current pose. Double-click changes the expression and refreshes then fetches the active repository with AI on or off. The dialog title, operation feedback and idle greetings use the theme-adjusted AI accent. Quotes sit above the composer with a two-line preview, expansion and removal. MeiMei scales to 1.25 on hover and reacts to a single click with a small hop and a short line. AI thinking keeps a caption visible for the active task, above the AI footer button and clear of pointer input. Update progress changes the caption without cycling the character. Loading uses the same inner wash as AI activation, with the original toast and no frame trace. A long press can replay one slower outer-frame easter-egg sweep. 小美 is a full lazy-loaded Aora Bot animation engine with local Git-operation states, no Aora logo usage and an MIT attribution in `NOTICE.md`. The independent 小美 switch stays available when AI is disabled.
+The AI activation burst uses a warm accent sweep along the application's outer frame with a soft glow that travels at the same speed and a soft title sparkle synchronized with the AI switch. The AI trigger uses a 0.96 press scale, shallow inset shadow and a 300–400ms capsule-to-panel transition in both directions without magnetic displacement. If the user toggles the bubble mid-transition, reverse from its current size and position. Active tasks use a gentle pulse, a 1.5–2s shimmer and a 2.8s border beam. The AI dialog keeps a static emphasized border. Show the first reply chunk and single characters immediately. Keep cursor, short reply tail and chat control transitions subtle.
+
+小美 crosses from the footer center to the version area in three progressively smaller hops with soft landings. While the window is active, local face and nose variants rotate on a bounded timer or operation state change, with the same three-hop motion to a new resting point in the free footer space. The dialog mirrors the footer character. Activation replays the introduction and disabling the character reverses it. Interrupted movement continues from the current pose. Light follows an arc in both directions when MeiMei toggles the conversation. Double-click changes the expression and refreshes then fetches the active repository with AI on or off. The dialog title, operation feedback and idle greetings use the theme-adjusted AI accent. Quotes sit above the composer with a two-line preview, expansion and removal. MeiMei scales to 1.25 on hover and reacts to a single click with a small hop and a short line. AI thinking keeps a caption visible for the active task, above the AI footer button and clear of pointer input. Update progress changes the caption without cycling the character. Loading uses a subtle inner sweep with the original toast and no frame trace. A long press can replay one slower outer-frame easter-egg sweep. 小美 is a full lazy-loaded Aora Bot animation engine with local Git-operation states, no Aora logo usage and an MIT attribution in `NOTICE.md`. The independent 小美 switch stays available when AI is disabled.
 
 The AI accent applies to in-app AI buttons, icons, contextual menu labels and task states. Native macOS
 status menus follow system monochrome icon and text conventions. The Git footer AI entry is centered
@@ -456,6 +458,9 @@ Reference emphasis follows current HEAD/branch > other locals > remote HEAD > re
 local tags > remote tags. Multi-source prefixes have distinct theme-adapted colors; a single source
 keeps uniform remote text. Remote tags always retain their source prefix so they remain distinguishable
 from local tags, including with one source. Both ahead/behind metrics appear beside local refs.
+Only the sidebar counts open previews. Hover briefly over ↑ or ↓ and move into the preview to
+read it. Leaving both dismisses a hover preview. Click or activate by keyboard to focus the menu.
+Keep branch navigation and checkout separate. Counts in history remain static.
 Deletion prompts use secondary text with spaces around the brighter, bold target name.
 
 Remote branches use warm emphasis above neutral local/source tags. Multiple source prefixes use subtly tinted blue/violet tones. Ahead and behind occupy separate contrasting bordered badges with direction arrows and spacing, including on the current branch.
@@ -468,10 +473,12 @@ its three content choices above labeled current/ours (red) and incoming/theirs (
 nearby context and normal diff changes. Fold long stretches outside the blocks with an expandable control and
 keep full context available in Unified. Narrow panes wrap action labels and controls in order.
 
-The conflict status line carries the remaining block count and compact previous/next arrows in
-Conflict resolution and Unified. One block gets a single locate button. Use the selected background
-and accent edge on the target header so a jump remains visible even at the end of the scroll area.
-Keep keyboard focus on the navigation control and preserve expanded context.
+The conflict status line carries the current file’s remaining block count and compact previous/next
+arrows in Conflict resolution and Unified. Keep both arrows available across visible unmerged files, even
+when the current file has no previewable blocks. When one file remains visible with a single block,
+show only Locate. Use the selected background and accent edge on the target header so a jump
+remains visible even at the end of the scroll area.
+Keep keyboard focus on the navigation control and preserve expanded context within the file.
 
 Shared Git concepts follow standard Git GUI terminology in English and Chinese; GitGT-specific workspace
 concepts keep their own names. Action/title labels omit trailing ellipses; prompts/progress retain
@@ -570,7 +577,23 @@ controls, with real release version/publication time, using the shared time form
 
 Prefer one scrolling owner in the same direction, especially sidebar lists. Virtualized descendants use the sidebar viewport and do not add nested vertical scrollbars. Independent list/diff panels may each scroll inside their own fixed area; single-file history fixes its path rows and list track, with the remaining height for diff and no outer modal scroll. Batch tab close actions follow the visible pinned/group order and leave all directories untouched.
 
-History descriptions reserve at least 10% of their column for the ellipsized commit subject; references use the remaining space first. This replaces the earlier fixed 30-character reservation. Keep HEAD/local/remote/tag priority, collect tags and extreme branch overflow into separate +N controls, and never expand the column. Empty history searches show only saved-search access; Clear appears after input, with reserved input padding updated to the actual number of buttons.
+History descriptions reserve at least 10% of their column for the ellipsized commit subject; references use the remaining space first. This replaces the earlier fixed 30-character reservation. Keep HEAD/local/remote/tag priority, collect tags and extreme branch overflow into separate +N controls, and never expand the column.
+
+The leading history search button opens the mode menu. Show a magnifier for normal search and
+a code icon for code search. During a search, replace the icon with a loading indicator and keep
+the existing results visible. Both modes share saved searches and keep separate recent queries.
+In code mode, choosing an entry only fills the field. Keep the `.*` toggle and place an accent-colored
+Search button immediately before the history button. Clicking Search and pressing Enter run the
+same query. Show Clear only with input and reserve space for the visible controls. The code results
+footer owns paging and cancellation. Single-click previews details in both modes.
+
+Use one read-only comparison dialog for revisions and the working tree. Keep both endpoints,
+swap and refresh together. For two revisions, the counts open each side’s exclusive commits.
+Reuse file selection and text or image previews. Show untracked files separately from tracked line totals.
+Branch and history Merge dialogs show a compact advisory estimate. Only expand conflict paths on
+request. Keep actions and options usable while the estimate loads. Use subtle visual feedback for
+search, comparison, sidebar previews, merge estimates and conflict navigation. Keep timing, focus and
+scroll behavior independent of the animation. Honor system and app reduced motion settings.
 
 Tab/group drops use the hovered target's left/right half to insert before/after it. Left-to-right movement must reach the position after the target, including the final tab; exclude the dragged item when finding the successor. A same-group tab drop reorders the tab without invoking group movement; only a group-row drop changes group membership. Preserve pin state and the pinned/unpinned strips, group membership, current view, native ghost and dashed placeholder.
 

@@ -1302,7 +1302,7 @@ export default function AiHost({
                         data-tip={t(quoteExpanded ? '收起引用' : '展开引用')}
                         onClick={() => setQuoteExpanded(!quoteExpanded)}
                       >
-                        <Icon name={quoteExpanded ? 'arrow-up' : 'arrow-down'} size={12} />
+                        <Icon name="arrow-down" size={12} />
                       </button>
                       <button
                         type="button"
@@ -1559,6 +1559,16 @@ const AiMessageContent = memo(function AiMessageContent({
   )
 })
 
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter() : undefined
+
+function streamTailOffsets(old: string, text: string) {
+  const added = text.length - old.length
+  if (!graphemes || !old || added < 2 || added > 64 || !text.startsWith(old)) return []
+  const tail = text.slice(old.length)
+  if (/[\`<>\[\]#*]/.test(tail) || Array.from(tail).length > 32) return []
+  return Array.from(graphemes.segment(tail), ({ index }) => old.length + index)
+}
+
 function AiStreamingContent({
   text,
   locale,
@@ -1569,36 +1579,39 @@ function AiStreamingContent({
   active: boolean
 }) {
   const reduced = useMotionReduced()
-  const [display, setDisplay] = useState({ text, visible: text.length, decode: '' })
+  const [preview, setPreview] = useState<string | null>(null)
   const previous = useRef(text)
   useLayoutEffect(() => {
-    const old = previous.current
+    const offsets = active && !reduced ? streamTailOffsets(previous.current, text) : []
     previous.current = text
-    if (!active || reduced || !old || !text.startsWith(old) || old === text) return
-    if (text.length - old.length > 64) return
-    const tail = Array.from(text.slice(old.length))
-    if (tail.length > 32 || /[\`<>\[\]#*]/.test(tail.join(''))) return
-    // Reveal the first character immediately. Each new chunk also settles the previous tail.
-    let visible = old.length + tail[0].length
-    if (tail.length === 1) return
-    setDisplay({ text, visible, decode: '✦' })
-    const step = Math.max(1, Math.ceil(tail.length / 7))
-    let index = 1
-    const timer = window.setInterval(() => {
-      visible += tail.slice(index, index + step).join('').length
-      index += step
-      setDisplay({ text, visible, decode: index < tail.length ? '✦·+01'[index % 5] : '' })
-      if (index >= tail.length) window.clearInterval(timer)
-    }, 44)
-    return () => window.clearInterval(timer)
+    if (offsets.length < 2) {
+      setPreview(null)
+      return
+    }
+    // Reveal the first grapheme immediately. Skip missed frames and finish in at most four more paints.
+    setPreview(text.slice(0, offsets[1]))
+    const start = performance.now()
+    const step = Math.ceil((offsets.length - 1) / 4)
+    let visible = 1
+    const paint = (now: number) => {
+      const next = 1 + Math.floor((now - start) / 36) * step
+      if (next >= offsets.length) return setPreview(null)
+      if (next > visible) {
+        visible = next
+        setPreview(text.slice(0, offsets[next]))
+      }
+      frame = requestAnimationFrame(paint)
+    }
+    let frame = requestAnimationFrame(paint)
+    return () => cancelAnimationFrame(frame)
   }, [active, reduced, text])
-  const visual = active && !reduced && display.text === text ? text.slice(0, display.visible) : text
+  const visual = active && !reduced ? (preview ?? text) : text
   return (
     <>
       <AiMessageContent text={visual} locale={locale} />
       {active && !reduced && (
         <span className="ai-stream-tail" aria-hidden="true">
-          {visual !== text && display.decode}
+          {visual !== text && '✦'}
           <span className="ai-stream-caret" />
         </span>
       )}

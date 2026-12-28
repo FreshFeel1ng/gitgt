@@ -1,7 +1,11 @@
 # Unreleased
 
 - Fix Copy commit message only on macOS when loading the full commit message would outlast the clipboard activation window.
-- See how many conflicts remain in the current text file and jump to the previous or next unresolved block in the preview. Navigation leaves the file and staging area unchanged.
+- Hover over ↑ or ↓ in the sidebar to preview commits unique to the local branch or its upstream. Select one to locate it in history without fetching or switching branches.
+- Select two commits with Command or Ctrl and right-click to compare them. The same read-only view compares branches, tags and the working tree. Swap sides, refresh or inspect commits unique to either revision.
+- Branch and history Merge dialogs estimate conflicts between committed revisions while you review the options. You can merge without waiting.
+- Search code changes by text or regular expression. Press Enter or click Search to start. Both history search modes show progress in the field and keep previous results visible. Click a result to review it or double-click to locate it in history when filters are unlocked.
+- Jump to the previous or next conflict across files matching the current filter. The count covers the current text file. Navigation leaves files and the staging area unchanged.
 - Keep files and same-name replacement folders visible in status and history. Compare images directly in status, commit history, file history and Stash.
 - Keep input method confirmation separate from opening a project, switching branches and picking a commit message. Close only the active dialog and keep disabled menu choices inactive.
 - Preserve queued Git command history across project switches. Mark shortened older output when the file limit is reached. Skip transcript buffers for silent Git reads.
@@ -16,7 +20,7 @@
 - Keep retries on their original task or project settings, isolate queued attachments and ACP replies, and retain pending text on stop.
 - Test the selected model without a silent fallback. Refresh saved provider models from their own endpoint and ignore stale form results.
 
-- Double-click MeiMei to change expression, refresh and fetch with AI on or off. Smooth interrupted hops, entrances and exits.
+- Double-click MeiMei to change expression, refresh and fetch with AI on or off. MeiMei lands softly after each hop and resumes interrupted motion from the current pose. A light arcs between the footer and chat when toggling the conversation.
 
 - Rename AI results and suggestions to AI check. Compare only committed branch differences and report identical content locally.
 
@@ -25,7 +29,9 @@
 - Scale pre-commit review and conflict checks to the impact of changes. Keep low-risk conclusions brief and reserve detailed checks for material risks.
 - Require confirmation for conflict candidates based on partial evidence. Refine summaries, branch comparisons, error diagnosis and Action drafts.
 
-- Prioritize interactive AI requests over automatic commit drafts, show the first reply chunk immediately and ignore stale Codex turn events after resuming.
+- Prioritize interactive AI requests over automatic commit drafts, show the first reply chunk and single characters immediately and ignore stale Codex turn events after resuming.
+- Reversing the chat bubble mid-transition keeps its current position and size. Soften the title sparkle, cursor and activity indicators. The activation glow follows the window border highlight and the loading sweep fades between cycles.
+- Add subtle feedback to history search, comparisons, sidebar previews, merge estimates and conflict navigation. Reduced motion settings apply throughout.
 - Reuse the macOS login environment between requests and avoid rereading saved history after a reply.
 
 - Keep MeiMei’s thinking bubble visible above the AI button for the duration of active AI tasks.

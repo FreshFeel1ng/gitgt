@@ -38,6 +38,7 @@ export function branchContextMenuItems<T extends BranchMenuTarget>({
   showPull = false,
   canDelete,
   onDelete,
+  comparisons = [],
   aiCompare,
   aiAttach,
 }: {
@@ -57,6 +58,7 @@ export function branchContextMenuItems<T extends BranchMenuTarget>({
   showPull?: boolean
   canDelete?: (branch: T) => boolean
   onDelete: (branch: T) => void
+  comparisons?: MenuItem[]
   aiCompare?: { label: string; onClick: (branch: T) => void }
   aiAttach?: { label: string; onClick: (branch: T) => void }
 }): MenuItem[] {
@@ -104,6 +106,7 @@ export function branchContextMenuItems<T extends BranchMenuTarget>({
       onClick: () => onCheckoutAs(branch),
     },
     { label: labels.copy, onClick: () => onCopy(branch) },
+    ...comparisons,
     { type: 'separator' },
     {
       label: labels.rename,

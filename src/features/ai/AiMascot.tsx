@@ -139,15 +139,25 @@ export function AiMascot({
       swapping.current?.cancel()
       const action = node.animate(
         [
-          { transform: start },
-          { transform: click ? 'scale(1.05, 0.9)' : 'scale(0.82, 1.12)', offset: 0.18 },
+          { transform: start, easing: 'ease-out' },
           {
-            transform: click ? 'translateY(-7px) scale(0.94, 1.12)' : 'scale(1.13, 0.94)',
-            offset: 0.55,
+            transform: click ? 'scale(1.05, 0.9)' : 'scale(0.9, 1.08)',
+            offset: 0.16,
+            easing: click ? 'ease-out' : 'ease-in-out',
+          },
+          {
+            transform: click ? 'translateY(-7px) scale(0.96, 1.06)' : 'scale(1.08, 0.95)',
+            offset: 0.5,
+            easing: click ? 'ease-in' : 'ease-in-out',
+          },
+          {
+            transform: click ? 'scale(1.05, 0.93)' : 'scale(0.98, 1.02)',
+            offset: 0.8,
+            easing: 'ease-out',
           },
           { transform: 'scale(1)' },
         ],
-        { duration: click ? 420 : 360, easing: 'ease-out' },
+        { duration: click ? 420 : 360 },
       )
       swapping.current = action
       void action.finished?.then(

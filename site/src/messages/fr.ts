@@ -2,22 +2,21 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Un chat par arbre, un modèle par tâche. L’assistant facultatif demande confirmation avant chaque écriture. Tab accepte le brouillon basé en priorité sur l’index. Évaluez les risques et comparez les branches. Double-clic sur MeiMei pour actualiser et lancer Fetch.',
+    'Un chat par arbre, un modèle par tâche. L’assistant facultatif demande confirmation avant chaque écriture. Tab accepte le brouillon basé en priorité sur l’index. Évaluez les risques et comparez les branches. Le chat et les effets de bordure respectent la réduction des animations. Double-clic sur MeiMei pour actualiser et lancer Fetch.',
   轻量设计: 'Léger dès la conception',
   轻量设计说明:
-    'Une petite interface native utilise les WebView et Git du système. Les vues se chargent à la demande, les redimensionnements sont regroupés par image, les listes sont virtualisées et les lectures sont limitées et annulables. Les projets inactifs libèrent leurs données lourdes, tandis que les écritures Git se terminent en sécurité. La comparaison des images évite de charger un diff textuel supplémentaire.',
+    'WebView et Git du système, vues à la demande, ajustements par image, listes virtuelles et lectures bornées et annulables. Les projets inactifs libèrent leurs données et terminent les écritures. Les images évitent le diff texte.',
   冲突处理: 'Résoudre avec le contexte',
   冲突处理说明:
-    'L’aperçu indique le nombre de conflits restants et permet de passer au précédent ou au suivant. Gardez la version actuelle, entrante ou les deux par bloc. La réécriture ignore les hooks pour cette commande. Les nouveaux commits les exécutent par défaut. Si un hook bloque le commit, vous pouvez réessayer.',
+    'Anticipez les conflits de fusion. Vérifiez le nombre restant par fichier, passez de l’un à l’autre et gardez la version actuelle, entrante ou les deux. Les nouveaux commits exécutent les hooks par défaut, avec nouvel essai possible. La réécriture les ignore une fois.',
   个性外观: 'À votre façon',
   个性外观说明:
     '21 palettes locales, thèmes clairs/sombres et interface soignée avec commandes alignées et navigation fluide. Polices distinctes et huit langues.',
   软件用途: 'À quoi sert GitGT ?',
   软件用途说明:
-    'Client Git pour dépôts, branches, commits, différences et worktrees. Publiez les branches sous leur nouveau nom.',
+    'Comparez commits, branches, tags et arbre de travail en lecture seule. Publiez les branches sous leur nouveau nom.',
   需要安装Git: 'Faut-il aussi installer Git ?',
-  需要安装Git说明:
-    'Oui, un Git système fonctionnel est nécessaire. Inutile de le réinstaller. Git LFS est facultatif.',
+  需要安装Git说明: 'Oui, le Git du système suffit. Git LFS est facultatif.',
   文件类型图标: 'Reconnaître les types de fichiers',
   文件类型图标说明:
     'Icônes pour le code, les configurations, documents, images et archives, avec une icône par défaut.',
@@ -96,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Deux rangées d’onglets pour réorganiser, changer de groupe ou ouvrir une fenêtre séparée.',
   暂存与历史: 'Modifications et historique',
   暂存历史说明:
-    'Indexez un bloc ou les lignes sélectionnées dans les différences unifiées et côte à côte, mettez les changements en évidence dans Blame et suivez les renommages. Le graphe conserve les liens de parenté réels dans des voies stables, avec des groupes de droites alignés et de courtes courbes pour les transitions uniformes et dégagées. Verrouillez les filtres et choisissez parmi trois densités. Utilisez le raccourci de copie du système pour copier les informations des commits sélectionnés.',
+    'Survolez ↑↓ dans la barre latérale pour voir les commits locaux ou en amont. Recherchez les changements par texte ou regex avec Entrée ou le bouton Rechercher. Indexez blocs ou lignes en vue unifiée ou côte à côte. Blame signale les modifications. Suivez les renommages, copiez les détails des commits et verrouillez les filtres. Voies stables, parents alignés et trois densités.',
   并行工作区: 'Worktrees parallèles',
   并行工作区说明:
     'Conserver les arbres de travail parallèles. Git-flow et Git LFS installé séparément se chargent à la demande.',

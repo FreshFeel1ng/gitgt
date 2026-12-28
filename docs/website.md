@@ -70,7 +70,8 @@ product fields and the small HTML escaping helper, excluding native settings/upd
 
 The hero introduces elegant repository organization and the GitGT · Git Turbo slogan. Website and desktop update notes share a bounded Markdown presentation subset (headings, lists with wrapped continuation, emphasis, code and HTTP(S) links). Internal language markers are hidden; external HTML and images cannot execute or load.
 
-Each locale describes per-file unresolved block counts and navigation within text conflict previews.
+Each locale describes the sidebar ↑ and ↓ previews, read-only comparisons, literal and regex code
+search, merge estimates, per-file unresolved block counts and navigation across conflicted files.
 
 Product content includes eleven feature groups and six FAQs, explicitly explaining system Git and
 optional Git LFS requirements, on-demand architecture, icons, updates, preference transfer and

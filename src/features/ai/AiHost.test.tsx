@@ -37,8 +37,8 @@ it('preserves the latest dialog intent across repeated dismissals and ignores ca
   try {
     await act(async () => renderer.render(<AiHost root={root} name="demo" />))
     await act(async () => openAi(root))
-    expect(bubble()).not.toBeNull()
-    expect(bubble()?.querySelector<HTMLElement>('strong')?.dataset.tip).toBe('AI Agent · demo')
+    const panel = bubble()
+    expect(panel?.querySelector<HTMLElement>('strong')?.dataset.tip).toBe('AI Agent · demo')
     await act(async () => {
       dismiss()
       vi.advanceTimersByTime(200)
@@ -50,6 +50,7 @@ it('preserves the latest dialog intent across repeated dismissals and ignores ca
       vi.advanceTimersByTime(400)
     })
     expect(bubble()?.classList.contains('ai-closing')).toBe(false)
+    expect(bubble()).toBe(panel)
     await act(async () => dismiss())
     await act(async () => {
       vi.advanceTimersByTime(200)
@@ -118,6 +119,30 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
       vi.advanceTimersByTime(16)
     })
     expect(content()).toContain('首段回复🌟')
+    await act(async () => {
+      push('👩🏽‍💻已完成代码检查')
+      vi.advanceTimersByTime(16)
+    })
+    expect(content()).toBe('首段回复🌟👩🏽‍💻✦')
+    await act(async () => vi.advanceTimersByTime(180))
+    expect(content()).toBe('首段回复🌟👩🏽‍💻已完成代码检查')
+    await act(async () => {
+      push('还有更多内容')
+      vi.advanceTimersByTime(16)
+    })
+    const { dataset } = document.documentElement
+    const initial = dataset.reduceMotion
+    try {
+      for (const reduce of ['true', 'false']) {
+        await act(async () => {
+          dataset.reduceMotion = reduce
+        })
+        expect(content()).toMatch(/还有更多内容$/)
+      }
+    } finally {
+      if (initial === undefined) delete dataset.reduceMotion
+      else dataset.reduceMotion = initial
+    }
     await act(async () => window.dispatchEvent(new Event('blur')))
     await act(async () => {
       push('discard')

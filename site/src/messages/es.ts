@@ -2,22 +2,21 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Chat por árbol y modelo por tarea. El asistente opcional pide confirmar cada escritura. Tab acepta el borrador, que prioriza el índice. Revisa riesgos, compara ramas y resuelve conflictos. Doble clic en MeiMei para actualizar y hacer Fetch.',
+    'Chat por árbol y modelo por tarea. El asistente opcional pide confirmar cada escritura. Tab acepta el borrador, que prioriza el índice. Revisa riesgos, compara ramas y resuelve conflictos. El chat y el brillo del borde respetan el movimiento reducido. Doble clic en MeiMei para actualizar y hacer Fetch.',
   轻量设计: 'Ligero desde el diseño',
   轻量设计说明:
-    'Una pequeña interfaz nativa usa WebView y Git del sistema. Las vistas se cargan bajo demanda, los cambios de tamaño se agrupan por fotograma, las listas se virtualizan y las lecturas tienen límites y se pueden cancelar. Los proyectos inactivos liberan datos pesados y las escrituras de Git terminan de forma segura. Las imágenes se comparan directamente sin cargar un diff de texto adicional.',
+    'WebView y Git del sistema, vistas bajo demanda, ajustes por fotograma, listas virtuales y lecturas limitadas y cancelables. Los proyectos inactivos liberan datos y terminan las escrituras. Las imágenes omiten el diff de texto.',
   冲突处理: 'Resolver con contexto',
   冲突处理说明:
-    'La vista previa muestra cuántos conflictos quedan y permite ir al anterior o al siguiente. Conserva la versión actual, la entrante o ambas por bloque. Al reescribir, se omiten los hooks solo esa vez. Los commits nuevos los ejecutan por defecto. Si un hook impide el commit, puedes reintentarlo.',
+    'Anticipa conflictos de fusión. Consulta el total pendiente por archivo, pasa de uno a otro y conserva la versión actual, entrante o ambas. Los commits nuevos ejecutan hooks por defecto y admiten reintentos. Reescribir los omite una vez.',
   个性外观: 'A tu manera',
   个性外观说明:
     '21 paletas locales, temas claros/oscuros y una interfaz cuidada con controles alineados y navegación fluida. Fuentes independientes y ocho idiomas.',
   软件用途: '¿Para qué sirve GitGT?',
   软件用途说明:
-    'Cliente Git para repositorios, ramas, commits, diferencias y worktrees. Puedes publicar ramas con su nuevo nombre.',
+    'Compara commits, ramas, etiquetas y árbol de trabajo en modo de solo lectura. Publica ramas con su nuevo nombre.',
   需要安装Git: '¿También debo instalar Git?',
-  需要安装Git说明:
-    'Sí, necesitas un Git del sistema que funcione. No debes reinstalarlo. Git LFS es opcional.',
+  需要安装Git说明: 'Sí, basta con el Git del sistema. Git LFS es opcional.',
   文件类型图标: 'Reconoce los tipos de archivo',
   文件类型图标说明:
     'Iconos para código, configuración, documentos, imágenes y archivos comprimidos, con uno predeterminado.',
@@ -96,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Dos filas de pestañas para ordenar proyectos, cambiar grupos o abrir otra ventana.',
   暂存与历史: 'Cambios e historial',
   暂存历史说明:
-    'Prepara bloques o líneas seleccionadas en las diferencias unificadas y en paralelo, resalta los cambios en Blame y sigue los renombres. El gráfico conserva los padres reales en carriles estables, con grupos de rectas alineados y curvas cortas para transiciones uniformes con espacio suficiente. Bloquea los filtros y elige entre tres densidades. Copia la información de los commits seleccionados con el atajo de copia del sistema.',
+    'Sitúa el cursor sobre ↑↓ en la barra lateral para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o el botón Buscar. Prepara bloques o líneas en vista unificada o paralela. Blame resalta cambios. Sigue renombres, copia datos de commits y bloquea filtros. El gráfico alinea padres en carriles estables con tres densidades.',
   并行工作区: 'Worktrees paralelos',
   并行工作区说明:
     'Conservar árboles de trabajo paralelos. Git-flow y Git LFS instalado por separado se cargan al abrirlos.',

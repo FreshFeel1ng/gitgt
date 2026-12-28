@@ -1288,7 +1288,8 @@ mod tests {
         state
             .git_reads
             .lock()
-            .insert("linked-read".into(), read.clone());
+            .active
+            .insert((read.owner.clone(), "linked-read".into()), read.clone());
         let canonical = std::fs::canonicalize(&linked).unwrap();
         state.register_root("other-window", &canonical).unwrap();
         state
@@ -1310,10 +1311,10 @@ mod tests {
             root: canonical.to_string_lossy().into_owned(),
             cancel: std::sync::atomic::AtomicBool::new(false),
         });
-        state
-            .git_reads
-            .lock()
-            .insert("removed-worktree-read".into(), removal_read.clone());
+        state.git_reads.lock().active.insert(
+            (removal_read.owner.clone(), "removed-worktree-read".into()),
+            removal_read.clone(),
+        );
         remove_worktree(&state, &repo.root, linked.to_str().unwrap(), &head, true).unwrap();
         assert!(!linked.exists());
         assert_eq!(worktree_list(repo.path()).unwrap().len(), 1);

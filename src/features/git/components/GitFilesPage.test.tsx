@@ -1524,6 +1524,109 @@ it('cycles remaining blocks without changing Git state, even when the preview ca
   expect(host.textContent).not.toContain(t('剩余 {count} 个冲突块', { count: 1 }))
 })
 
+it('crosses filtered conflict files at both edges, revealing only the selected file on demand', async () => {
+  await import('./GitConflictPreview')
+  gitFilesNavigation.set(repository, {
+    message: '',
+    amend: false,
+    skipHooks: false,
+    signOff: false,
+    push: false,
+    tree: true,
+    search: '.TXT',
+    width: 0.42,
+    upper: 0.48,
+    conflictIntent: ['src/b.txt'],
+  })
+  status.conflicts = ['a.txt', 'hidden.ts', 'src/b.txt'].map((path) => ({ path, status: 'UU' }))
+  const preview = vi.mocked(api.gitConflictPreview)
+  const data = await preview(repository, 'fixture', 'fixture')
+  preview.mockClear().mockImplementation(async (_, path) =>
+    path === 'a.txt'
+      ? data
+      : {
+          ...data,
+          blocks: [...data.blocks, { ...data.blocks[0], id: 'end', startLine: 9, endLine: 13 }],
+        },
+  )
+  const resolve = vi.spyOn(api, 'gitResolveConflict').mockResolvedValue(undefined)
+  await render()
+  const folder = host.querySelector('[role="treeitem"][title="src"]')
+  await click(folder)
+  expect(folder?.getAttribute('aria-expanded')).toBe('false')
+  const next = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${t('下一个未解决的冲突')}"]`,
+  )!
+  const prev = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${t('上一个未解决的冲突')}"]`,
+  )!
+  expect(preview).toHaveBeenCalledOnce()
+  for (const [button, path, index, reads] of [
+    [prev, 'src/b.txt', 1, 2],
+    [prev, 'src/b.txt', 0, 2],
+    [prev, 'a.txt', 0, 3],
+    [next, 'src/b.txt', 0, 4],
+    [next, 'src/b.txt', 1, 4],
+    [next, 'a.txt', 0, 5],
+  ] as const) {
+    button.focus()
+    await click(button)
+    expect(document.activeElement).toBe(button)
+    expect(preview).toHaveBeenCalledTimes(reads)
+    expect(preview.mock.calls.at(-1)?.[1]).toBe(path)
+    expect(
+      host.querySelector('[role="treeitem"][aria-selected="true"]')?.getAttribute('title'),
+    ).toBe(path)
+    expect(
+      host.querySelector('[aria-current="location"]')?.getAttribute('data-conflict-block'),
+    ).toBe(String(index))
+  }
+  expect(folder?.getAttribute('aria-expanded')).toBe('true')
+  expect(preview.mock.calls.some(([, path]) => path === 'hidden.ts')).toBe(false)
+  expect(resolve).not.toHaveBeenCalled()
+  expect(api.gitStage).not.toHaveBeenCalled()
+})
+
+it('stops once per unresolved file without readable blocks and ignores cancelled entry targets', async () => {
+  await import('./GitImagePreview')
+  await import('./GitConflictPreview')
+  status.conflicts = ['a.svg', 'b.bin', 'c.txt', 'd.txt'].map((path) => ({ path, status: 'UU' }))
+  vi.spyOn(api, 'gitImageComparison').mockResolvedValue({
+    mime: 'image/svg+xml',
+    before: { data: null, skipped: true },
+    after: { data: null, skipped: false },
+  })
+  const preview = vi.mocked(api.gitConflictPreview)
+  const data = await preview(repository, 'fixture', 'fixture')
+  let finish!: (value: typeof data) => void
+  preview
+    .mockClear()
+    .mockImplementation(async (_, path) =>
+      path === 'd.txt'
+        ? new Promise((resolve) => (finish = resolve))
+        : { ...data, blocks: [], truncated: path !== 'c.txt' },
+    )
+  await render()
+  const next = host.querySelector<HTMLButtonElement>(
+    `button[aria-label="${t('下一个未解决的冲突')}"]`,
+  )!
+  for (const file of status.conflicts) {
+    expect(preview.mock.calls.at(-1)?.[1]).toBe(file.path)
+    await click(next)
+  }
+  expect(next.getAttribute('aria-disabled')).toBe('true')
+  expect(preview).toHaveBeenCalledTimes(4)
+  const pending = preview.mock.calls.at(-1)![2]
+  await click(fileRow(host.querySelectorAll('[role="listbox"]')[1], 'c.txt'))
+  await act(async () => finish(data))
+  expect(api.gitCancelRead).toHaveBeenCalledWith(pending)
+  expect(host.querySelector('[data-conflict-block]')).toBeNull()
+  expect(host.textContent).toContain(t('冲突内容已处理，待标记已解决'))
+  status = { ...status, conflicts: [status.conflicts[2]] }
+  await act(async () => useGit.getState().refresh(repository, true))
+  expect(next.isConnected).toBe(false)
+})
+
 it('keeps file-level resolution available if the conflict block preview is unreadable', async () => {
   status = { ...blank(), conflicts: [{ path: 'file.txt', status: 'UU' }] }
   vi.mocked(api.gitConflictPreview).mockRejectedValue(new Error('malformed markers'))

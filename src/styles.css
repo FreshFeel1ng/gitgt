@@ -579,6 +579,12 @@
     'liga' 0,
     'dlig' 0;
 }
+/* Preserve overlay anchors, input focus and text geometry while a surface appears. */
+@keyframes surface-enter {
+  from {
+    opacity: 0.76;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

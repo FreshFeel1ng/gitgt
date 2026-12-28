@@ -1,3 +1,5 @@
+import { useGitComparison } from './components/useGitComparison'
+import { GitTrackingBadges } from './components/GitTrackingBadges'
 import { gitActionEnabled } from './lib/gitActionAvailability'
 import { publishMascotProject } from '../ai/mascot-project'
 import { isWindowForeground, observeWindowForeground } from '../../lib/application-visibility'
@@ -224,6 +226,7 @@ export function GitWorkspace({
     },
     [root],
   )
+  const comparison = useGitComparison(root)
   const branchTrigger = useRef<HTMLElement | null>(null)
   const closeBranchPicker = () => {
     setBranchPicker(null)
@@ -802,13 +805,23 @@ export function GitWorkspace({
   const resetPrimary = async () => {
     await useGit.getState().resetAll(root)
   }
+  const branchJump = useRef('')
+  const cancelBranchJump = useCallback(() => {
+    if (branchJump.current) void api.gitCancelRead(branchJump.current).catch(() => {})
+    branchJump.current = ''
+  }, [])
   useEffect(() => {
     const locate = (event: Event) => {
-      if ((event as CustomEvent<{ root: string }>).detail.root === root) setPage('history')
+      if ((event as CustomEvent<{ root: string }>).detail.root !== root) return
+      cancelBranchJump()
+      setPage('history')
     }
     window.addEventListener('git:graph-jump', locate)
-    return () => window.removeEventListener('git:graph-jump', locate)
-  }, [root])
+    return () => {
+      window.removeEventListener('git:graph-jump', locate)
+      cancelBranchJump()
+    }
+  }, [root, cancelBranchJump])
   const [refreshing, setRefreshing] = useState(false)
   const refreshQueued = useRef(false)
   const refreshRunning = useRef<Promise<void> | null>(null),
@@ -1067,16 +1080,8 @@ export function GitWorkspace({
     window.addEventListener('gitgt:git-action', event)
     return () => window.removeEventListener('gitgt:git-action', event)
   }, [run])
-  const branchJump = useRef('')
-  useEffect(
-    () => () => {
-      if (branchJump.current) void api.gitCancelRead(branchJump.current).catch(() => {})
-      branchJump.current = ''
-    },
-    [root],
-  )
   const focusBranch = async (branch: GitBranch) => {
-    if (branchJump.current) void api.gitCancelRead(branchJump.current).catch(() => {})
+    cancelBranchJump()
     const id = `branch-tip:${crypto.randomUUID()}`
     branchJump.current = id
     navigate('history')
@@ -1089,6 +1094,7 @@ export function GitWorkspace({
         branch.kind === 'remote' ? 'remote' : undefined,
       )
       if (branchJump.current !== id) return
+      branchJump.current = ''
       jumpToGitCommit(root, sha, false, { name: branch.name, kind: branch.kind })
     } catch (error) {
       if (branchJump.current === id) reportGitError(error, root)
@@ -1157,6 +1163,11 @@ export function GitWorkspace({
       },
       showFetch: true,
       showPull: true,
+      comparisons: comparison.branchItems(
+        branch,
+        branches?.detached ? undefined : branches?.current,
+        status?.head,
+      ),
       onJump: (target) => void focusBranch(target),
       onCheckout: (target) => void checkout(target, fromSidebar),
       onCheckoutAs: (target) =>
@@ -1613,62 +1624,57 @@ export function GitWorkspace({
                     branch.name !== (branches?.current ?? status?.branch) &&
                     worktreeBranches?.has(branch.name) === true
                   return (
-                    <button
+                    <div
                       key={`${branch.kind}:${branch.name}`}
-                      data-branch-ref={`${branch.kind}:${branch.name}`}
-                      className={`flex h-7 w-full items-center gap-2 text-left text-xs ${branch.current ? 'font-semibold text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
-                      style={{ paddingLeft: `${20 + row.depth * 14}px`, paddingRight: 12 }}
-                      title={
-                        usedByWorktree
-                          ? `${branch.name} · ${t('git.repo.usedByWorktree')}`
-                          : branch.name
-                      }
-                      onClick={() => void focusBranch(branch)}
-                      onDoubleClick={() => void checkout(branch, true)}
-                      onKeyDown={(event) => {
-                        if (event.key !== 'ArrowLeft') return
-                        event.preventDefault()
-                        event.stopPropagation()
-                        openBranchContextMenu(branch, event.currentTarget, true)
-                      }}
-                      onContextMenu={(event) => {
-                        event.preventDefault()
-                        openBranchContextMenu(branch, event.currentTarget, false, {
-                          x: event.clientX,
-                          y: event.clientY,
-                        })
-                      }}
+                      className={`flex h-7 w-full items-center gap-2 pr-3 text-xs ${branch.current ? 'font-semibold text-fg' : 'text-muted hover:bg-hover hover:text-fg'}`}
                     >
-                      {usedByWorktree ? (
-                        <Icon
-                          name="git"
-                          size={12}
-                          className="shrink-0 text-warning"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <span
-                          className={`h-1.5 w-1.5 shrink-0 rounded-full ${branch.current ? 'bg-accent' : 'bg-transparent'}`}
+                      <button
+                        data-branch-ref={`${branch.kind}:${branch.name}`}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2 text-left"
+                        style={{ paddingLeft: `${20 + row.depth * 14}px` }}
+                        title={
+                          usedByWorktree
+                            ? `${branch.name} · ${t('git.repo.usedByWorktree')}`
+                            : branch.name
+                        }
+                        onClick={() => void focusBranch(branch)}
+                        onDoubleClick={() => void checkout(branch, true)}
+                        onKeyDown={(event) => {
+                          if (event.key !== 'ArrowLeft') return
+                          event.preventDefault()
+                          event.stopPropagation()
+                          openBranchContextMenu(branch, event.currentTarget, true)
+                        }}
+                        onContextMenu={(event) => {
+                          event.preventDefault()
+                          openBranchContextMenu(branch, event.currentTarget, false, {
+                            x: event.clientX,
+                            y: event.clientY,
+                          })
+                        }}
+                      >
+                        {usedByWorktree ? (
+                          <Icon
+                            name="git"
+                            size={12}
+                            className="shrink-0 text-warning"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <span
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${branch.current ? 'bg-accent' : 'bg-transparent'}`}
+                          />
+                        )}
+                        <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                      </button>
+                      {branch.kind === 'local' && !!(branch.ahead || branch.behind) && (
+                        <GitTrackingBadges
+                          key={`${root}:${branch.sha}:${branch.upstream}:${branch.ahead}:${branch.behind}`}
+                          root={root}
+                          branch={branch}
                         />
                       )}
-                      <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                      {branch.ahead ? (
-                        <span className="git-tracking-badge git-tracking-ahead inline-flex items-center gap-0.5 rounded border px-1 text-2xs tabular-nums">
-                          <span className="git-tracking-arrow" aria-hidden="true">
-                            ↑
-                          </span>
-                          {branch.ahead}
-                        </span>
-                      ) : null}
-                      {branch.behind ? (
-                        <span className="git-tracking-badge git-tracking-behind inline-flex items-center gap-0.5 rounded border px-1 text-2xs tabular-nums">
-                          <span className="git-tracking-arrow" aria-hidden="true">
-                            ↓
-                          </span>
-                          {branch.behind}
-                        </span>
-                      ) : null}
-                    </button>
+                    </div>
                   )
                 }}
               </VirtualList>
@@ -1853,6 +1859,7 @@ export function GitWorkspace({
       </div>
       {branchPicker ? (
         <BranchMenu
+          inactive={!!comparison.dialog}
           root={root}
           onClose={closeBranchPicker}
           worktreeBranches={worktreeBranches}
@@ -2079,6 +2086,7 @@ export function GitWorkspace({
           />
         ) : null}
       </Suspense>
+      {comparison.dialog}
       <GitShellDialogs />
       <GitErrorDialog />
     </div>

@@ -1,3 +1,4 @@
+import { comparisonApi, type GitComparison } from '../lib/gitComparison'
 import { useEffect, useState } from 'react'
 import { api, errorCode } from '../lib/ipc'
 import { useT } from '../i18n'
@@ -13,6 +14,7 @@ export default function GitImagePreview({
   parent = null,
   staged = null,
   epoch = 0,
+  comparison,
 }: {
   root: string
   rel: string
@@ -20,6 +22,7 @@ export default function GitImagePreview({
   parent?: string | null
   staged?: boolean | null
   epoch?: number
+  comparison?: GitComparison
 }) {
   const t = useT(),
     limit = useSettings((s) => s.gitImagePreviewBytes)
@@ -45,8 +48,11 @@ export default function GitImagePreview({
       urls.push(result)
       return result
     }
-    void api
-      .gitImageComparison(root, id, rel, sha, parent, staged, limit)
+    void (
+      comparison
+        ? comparisonApi.image(root, id, comparison, rel, limit)
+        : api.gitImageComparison(root, id, rel, sha, parent, staged, limit)
+    )
       .then((data) => {
         if (!alive) return
         try {
@@ -70,7 +76,7 @@ export default function GitImagePreview({
       void api.gitCancelRead(id).catch(() => {})
       urls.forEach((url) => URL.revokeObjectURL(url))
     }
-  }, [root, rel, sha, parent, staged, limit, epoch])
+  }, [root, rel, sha, parent, staged, limit, epoch, comparison])
   const image = (url?: string) =>
     url ? (
       <img src={url} alt={rel} className="h-full w-full object-contain" decoding="async" />

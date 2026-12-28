@@ -1,3 +1,4 @@
+import { comparisonApi } from '../lib/gitComparison'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
@@ -432,6 +433,8 @@ it('keeps graph order aligned and announces bounded graph omissions', async () =
       searchInput.dispatchEvent(new Event('input', { bubbles: true }))
     })
     expect(filteredLoading()).not.toBeNull()
+    expect(searchInput.getAttribute('aria-busy')).toBe('true')
+    expect(filteredLoading()?.closest('.git-history-search')).toBe(searchInput.parentElement)
     await act(async () =>
       vi.waitFor(() =>
         expect(api.gitGraphLocate).toHaveBeenLastCalledWith(
@@ -455,6 +458,7 @@ it('keeps graph order aligned and announces bounded graph omissions', async () =
     await act(async () => resolveFilterPage!(filteredPage))
     await act(async () => vi.waitFor(() => expect(graphRows()).toEqual([commits[0].sha])))
     await act(async () => vi.waitFor(() => expect(filteredLoading()).toBeNull()))
+    expect(searchInput.getAttribute('aria-busy')).toBe('false')
     expect(historyRows()).toEqual([commits[0].sha.slice(0, 8)])
     expect(host.querySelector('.git-graph-result-enter')).not.toBeNull()
     expect(
@@ -2761,8 +2765,333 @@ function setupCopyGraph() {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
   }
-  return { mount, dispose, root, host, commit, commitTime, allLabels }
+  return { mount, dispose, root, host, commit, commitTime, allLabels, page }
 }
+it.each(['ctrlKey', 'metaKey'])(
+  'compares selected history rows with %s in a separate dialog and keeps selection on close',
+  async (modifier) => {
+    await import('./GitComparisonDialog')
+    const { host, mount, dispose, page, root, commit } = setupCopyGraph()
+    const second = { ...commit, sha: 'b'.repeat(40), subject: 'previous change' }
+    page.commits.push(second)
+    page.total = 2
+    const read = vi.spyOn(comparisonApi, 'files').mockImplementation(() => new Promise(() => {}))
+    try {
+      const first = await mount()
+      const previous = [...host.querySelectorAll<HTMLElement>('[role="row"]')].find((row) =>
+        row.textContent?.includes(second.subject),
+      )!
+      await act(async () => previous.click())
+      await act(async () =>
+        first.dispatchEvent(new MouseEvent('click', { bubbles: true, [modifier]: true })),
+      )
+      expect(host.querySelectorAll('[role="row"][aria-selected="true"]')).toHaveLength(2)
+      expect(read).not.toHaveBeenCalled()
+      await act(async () => first.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+      const compare = [
+        ...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] button'),
+      ].find((item) => item.textContent === t('git.compare.selected'))!
+      await act(async () => compare.click())
+      expect(read).toHaveBeenCalledWith(
+        root,
+        expect.any(String),
+        { from: { kind: 'commit', name: second.sha }, to: { kind: 'commit', name: commit.sha } },
+        0,
+        '',
+      )
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
+      await act(async () => dialog.querySelector('button')!.click())
+      expect(document.querySelector('[role="dialog"]')).toBeNull()
+      expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[0][1])
+      expect(host.querySelectorAll('[role="row"][aria-selected="true"]')).toHaveLength(2)
+    } finally {
+      await dispose()
+    }
+  },
+)
+async function openCodeSearch(host: HTMLElement) {
+  const input = host.querySelector<HTMLInputElement>('.git-history-search input')!
+  const click = async (node: HTMLElement) => act(async () => node.click())
+  await click(host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.normal')}"]`)!)
+  await click(
+    document.querySelector<HTMLButtonElement>(
+      `[data-menu-index][title="${t('git.search.code')}"]`,
+    )!,
+  )
+  expect(document.activeElement).toBe(input)
+  const type = async (value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const enter = async (isComposing = false) =>
+    act(async () =>
+      input.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', isComposing, bubbles: true }),
+      ),
+    )
+  return { input, click, type, enter }
+}
+it.each([false, true])(
+  'uses explicit code searches with manual pages and an exact graph jump (regex %s)',
+  async (regex) => {
+    const { mount, dispose, host, root, commit, page } = setupCopyGraph()
+    const codeCommits = Array.from({ length: 11 }, (_, i) => ({
+      ...commit,
+      sha: (i + 1).toString(16).padStart(40, '0'),
+      subject: `matched code ${i}`,
+    }))
+    const read = vi.spyOn(api, 'gitCodeSearch').mockImplementation(async (_root, _id, query) => ({
+      ...page,
+      commits: codeCommits.slice(query.offset, query.offset + 10),
+      refs: [],
+      snapshot: 'code',
+      hasMore: !query.offset,
+      offset: query.offset,
+    }))
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360)
+    try {
+      await mount()
+      const { input, click, type, enter } = await openCodeSearch(host)
+      const value = 'line.*'
+      await type(value)
+      if (regex)
+        await click(
+          host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.regex')}"]`)!,
+        )
+      await enter(true)
+      expect(read).not.toHaveBeenCalled()
+      if (regex)
+        await click(
+          host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.runCode')}"]`)!,
+        )
+      else await enter()
+      expect(read).toHaveBeenCalledWith(
+        root,
+        expect.any(String),
+        expect.objectContaining({ search: value, offset: 0, ascending: false, limit: 10 }),
+        regex,
+      )
+      const rows = () => [...host.querySelectorAll<HTMLElement>('[role="row"][aria-selected]')]
+      expect(rows()).toHaveLength(10)
+      const table = rows()[0].closest<HTMLElement>('.overflow-auto')!
+      await act(async () =>
+        table.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 80 })),
+      )
+      expect(read).toHaveBeenCalledOnce()
+      const more = host.querySelector<HTMLButtonElement>('[data-code-search-footer] button')!
+      expect(more.textContent).toBe(t('git.search.moreCode'))
+      await click(more)
+      expect(read.mock.calls.at(-1)?.[2]).toMatchObject({ offset: 10, snapshot: 'code' })
+      expect(rows()).toHaveLength(11)
+      expect(host.querySelector('[data-code-search-footer] button')).toBeNull()
+      const row = rows()[7]
+      const target = codeCommits[7]
+      const locate = vi.mocked(api.gitGraphLocate)
+      locate.mockClear().mockResolvedValue({ ...page, commits: [target], refs: [] })
+      await click(row)
+      expect(input.value).toBe(value)
+      expect(api.gitGraphDetail).toHaveBeenLastCalledWith(
+        root,
+        expect.any(String),
+        target.sha,
+        true,
+      )
+      expect(locate).not.toHaveBeenCalled()
+      await act(async () => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+      await act(async () =>
+        vi.waitFor(() =>
+          expect(locate).toHaveBeenCalledWith(
+            root,
+            expect.any(String),
+            expect.objectContaining({ search: '' }),
+            target.sha,
+          ),
+        ),
+      )
+      expect(input.value).toBe('')
+      expect(input.getAttribute('aria-label')).toBe(t('git.graph.search'))
+      expect(host.querySelector('[data-code-search-footer]')).toBeNull()
+      expect(host.querySelector('[data-complete-checkout]')).toBeNull()
+    } finally {
+      await dispose()
+    }
+  },
+)
+it('keeps branch options, selection and viewport across code page eviction in both directions', async () => {
+  const { host, mount, dispose, page, commit } = setupCopyGraph()
+  const commits = Array.from({ length: 41 }, (_, index) => ({
+    ...commit,
+    sha: (index + 1).toString(16).padStart(40, '0'),
+    subject: `match number ${index}`,
+  }))
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(182)
+  const read = vi.spyOn(api, 'gitCodeSearch').mockImplementation(async (_root, _id, query) => ({
+    ...page,
+    commits: commits.slice(query.offset, query.offset + query.limit),
+    refs: [],
+    branches: query.snapshot ? [] : ['main', 'topic/paging'],
+    snapshot: 'code',
+    hasMore: query.offset + query.limit < commits.length,
+    offset: query.offset,
+  }))
+  try {
+    await mount()
+    const { click, type, enter } = await openCodeSearch(host)
+    await type('needle')
+    await enter()
+    const more = t('git.search.moreCode')
+    const previous = t('git.graph.previous')
+    const pageBy = (label: string) =>
+      click(
+        [...host.querySelectorAll<HTMLButtonElement>('[data-code-search-footer] button')].find(
+          (button) => button.textContent === label,
+        )!,
+      )
+    await pageBy(more)
+    await pageBy(more)
+    const table = host.querySelector('[role="row"]')!.closest<HTMLElement>('.overflow-auto')!
+    const top = 21 * 28 + 5
+    await act(async () => {
+      table.scrollTop = top
+      table.dispatchEvent(new Event('scroll'))
+    })
+    await click(
+      [...table.querySelectorAll<HTMLElement>('[role="row"]')].find((row) =>
+        row.textContent?.includes(commits[24].subject),
+      )!,
+    )
+    const scope = host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.graph.graph')}"]`)!
+    for (const [action, offset] of [
+      [more, 10],
+      [more, 20],
+      [previous, 10],
+      [previous, 0],
+    ] as const) {
+      await pageBy(action)
+      expect(table.scrollTop).toBe(top - offset * 28)
+      expect(table.querySelector('[role="row"][aria-selected="true"]')?.textContent).toContain(
+        commits[24].subject,
+      )
+      await click(scope)
+      expect(document.querySelector('[data-menu-index][title="topic/paging"]')).not.toBeNull()
+      await click(scope)
+    }
+    expect(read.mock.calls.map(([, , query]) => query.offset)).toEqual([0, 10, 20, 30, 40, 10, 0])
+  } finally {
+    await dispose()
+  }
+})
+it('keeps the visible rows through submission, cancel and history refill without resubmitting', async () => {
+  const { host, mount, dispose, page, commit } = setupCopyGraph()
+  const pending: ((result: GitGraphPage) => void)[] = []
+  const read = vi
+    .spyOn(api, 'gitCodeSearch')
+    .mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+  const ordinary = useSettings.getState().gitRecentSearches
+  try {
+    await mount()
+    const { input, click, type, enter } = await openCodeSearch(host)
+    const run = host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.runCode')}"]`)!
+    const history = host.querySelector<HTMLButtonElement>(
+      `[aria-label="${t('git.searchHistory')}"]`,
+    )!
+    const busy = () => input.parentElement?.querySelector('[data-git-graph-filter-spinner]')
+    const row = () => host.querySelector('[role="row"][aria-selected]')?.textContent
+    expect(run.nextElementSibling).toBe(history)
+    expect(run.querySelector('.text-accent')).not.toBeNull()
+    expect(run.disabled).toBe(true)
+    await type('   ')
+    await enter()
+    expect(run.disabled).toBe(true)
+    expect(read).not.toHaveBeenCalled()
+    await type('first needle')
+    const original = row()
+    expect(original).toContain(commit.subject)
+    run.focus()
+    await click(run)
+    expect(document.activeElement).toBe(input)
+    expect(run.disabled).toBe(true)
+    expect(busy()).not.toBeNull()
+    expect(row()).toBe(original)
+    await enter()
+    await click(run)
+    expect(read).toHaveBeenCalledOnce()
+    await act(async () =>
+      pending[0]({ ...page, commits: [{ ...commit, subject: 'first match' }], hasMore: true }),
+    )
+    expect(busy()).toBeNull()
+    expect(row()).toContain('first match')
+    expect(run.disabled).toBe(false)
+    const result = host.querySelector('.git-graph-result-enter')
+    expect(result).not.toBeNull()
+    await type('second needle')
+    expect(row()).toContain('first match')
+    expect(host.querySelector('[data-code-search-footer] button')).toBeNull()
+    await enter()
+    expect(busy()).not.toBeNull()
+    expect(row()).toContain('first match')
+    await act(async () =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })),
+    )
+    expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[1][1])
+    expect(busy()).toBeNull()
+    await act(async () => pending[1](page))
+    expect(row()).toContain('first match')
+    await click(history)
+    await click(
+      document.querySelector<HTMLButtonElement>('[role="dialog"] button[title="first needle"]')!,
+    )
+    expect(input.value).toBe('first needle')
+    expect(document.activeElement).toBe(input)
+    expect(useSettings.getState().gitRecentSearches).toEqual(ordinary)
+    expect(read).toHaveBeenCalledTimes(2)
+    await click(host.querySelector<HTMLButtonElement>('[data-code-search-footer] button')!)
+    expect(read.mock.calls[2][2].offset).toBe(1)
+    expect(busy()).toBeNull()
+    expect(host.querySelector('[data-code-search-footer] [role="status"]')).not.toBeNull()
+    expect(host.querySelector('.git-graph-result-enter')).toBe(result)
+    await act(async () => pending[2]({ ...page, commits: [{ ...commit, sha: 'second' }] }))
+    expect(host.querySelector('.git-graph-result-enter')).toBe(result)
+  } finally {
+    await dispose()
+  }
+})
+it('cancels pending code reads on request, input change and unmount, ignoring late replies', async () => {
+  const { host, mount, dispose, page, commit } = setupCopyGraph()
+  const cancelled: string[] = []
+  vi.mocked(api.gitCancelRead).mockImplementation(async (id) => {
+    cancelled.push(id)
+  })
+  const pending: ((result: GitGraphPage) => void)[] = []
+  const read = vi
+    .spyOn(api, 'gitCodeSearch')
+    .mockImplementation(() => new Promise((resolve) => pending.push(resolve)))
+  let lastId = ''
+  try {
+    await mount()
+    const { click, type, enter } = await openCodeSearch(host)
+    await type('needle')
+    await enter()
+    await click(host.querySelector<HTMLButtonElement>('[data-code-search-footer] button')!)
+    expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[0][1])
+    await enter()
+    await type('new needle')
+    expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[1][1])
+    await enter()
+    await act(async () =>
+      pending
+        .slice(0, 2)
+        .forEach((resolve) => resolve({ ...page, commits: [{ ...commit, subject: 'stale' }] })),
+    )
+    expect(host.textContent).not.toContain('stale')
+    expect(read).toHaveBeenCalledTimes(3)
+    lastId = read.mock.calls[2][1]
+  } finally {
+    await dispose()
+  }
+  expect(cancelled).toContain(lastId)
+})
 it('copies only rendered graph labels and shows every reference for the selected SHA', async () => {
   const { mount, dispose, root, host, commit, commitTime, allLabels } = setupCopyGraph()
   try {
