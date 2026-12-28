@@ -1,7 +1,7 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Enable AI to detect local Agents. Chat per worktree, accept commit suggestions with Tab, summarize changes, check risks before committing, resolve conflicts and edit Actions drafts. Toggle MeiMei separately for live AI, Git and update progress.',
+    'Enable AI to detect local Agents. Chat per worktree, accept commit suggestions with Tab, summarize changes, check risks before committing, resolve conflicts and edit Actions drafts. Toggle MeiMei separately for live AI, Git and update progress. The Agent checks imports and logic in proposed conflict resolutions.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
     'A small native shell uses system WebView and Git. Git views load on demand, resize updates are batched per frame, lists are virtualized, and reads are cancellable and bounded. Inactive projects release heavy data while Git writes finish safely.',
@@ -100,7 +100,7 @@ export const catalog = {
     'Two rows of tabs keep projects organized. Reorder, move between groups or open a separate window.',
   暂存与历史: 'Changes and history',
   暂存历史说明:
-    'Stage hunks or selected lines in unified and side-by-side diffs, highlight changes in Blame, and follow renamed files. The graph keeps real parent links in stable lanes, with aligned straight groups and short curves for clear, uniform transitions. Lock filters and choose from three densities.',
+    'Stage hunks or selected lines in unified and side-by-side diffs, highlight changes in Blame, and follow renamed files. The graph keeps real parent links in stable lanes, with aligned straight groups and short curves for clear, uniform transitions. Lock filters and choose from three densities. Use the system copy shortcut on selected history rows to copy commit information.',
   并行工作区: 'Parallel worktrees',
   并行工作区说明:
     'Keep parallel worktrees and reopen closed tabs. Optional Git-flow and installed Git LFS tools load only when opened.',

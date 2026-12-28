@@ -84,7 +84,14 @@ export async function resolveWithAi(
     openAi(root, {
       label,
       scope: { kind: 'conflict', paths: [...previews.keys()] },
-      prompt: `Resolve only these actual conflict blocks using the supplied current/incoming text, preserving unrelated changes and business constraints. Return JSON only: {"resolutions":[{"path":"path","certain":true,"reason":"explanation","blocks":[{"id":"block id","content":"merged text replacing the entire marker block"}]}]}. Set certain=false if the decision is ambiguous, and explain the options. Use these exact paths and block IDs: ${JSON.stringify(blocks)}`,
+      prompt: [
+        'Resolve only the requested conflict blocks. Read the surrounding code, both sides and the base when available. Trace the affected callers and dependencies in the available read-only project context. Preserve the intended behavior of both sides, unrelated edits and business rules.',
+        'After drafting all requested resolutions, review the combined result across files before returning it. Check for remaining markers in the requested blocks, syntax and type errors, missing or duplicate imports/exports, unresolved symbols, mismatched signatures, broken control flow and lost behavior. Compare both sides for regressions, including error handling and edge cases. Correct problems within the selected blocks and review again.',
+        'Use static inspection only. Do not execute commands, tests or scripts, or edit the worktree. In each reason, briefly describe the preserved behavior, checks and any remaining uncertainty. Never claim a build or test passed without evidence.',
+        'Set certain=false for affected files if a decision is ambiguous, a regression or validation issue remains, or the available context is insufficient to assess correctness. Explain the options and any follow-up checks. Do not expand the edit scope.',
+        'Return JSON only: {"resolutions":[{"path":"path","certain":true,"reason":"explanation","blocks":[{"id":"block id","content":"merged text replacing the entire marker block"}]}]}.',
+        `Use these exact paths and block IDs: ${JSON.stringify(blocks)}`,
+      ].join('\n'),
       onResult: async (reply) => {
         try {
           await apply(reply)

@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Activez l’IA pour détecter les agents locaux. Discutez par arbre de travail, acceptez les messages de commit avec Tab, résumez les changements, vérifiez les risques, résolvez les conflits et modifiez les brouillons Actions. MeiMei indique la progression de l’IA, de Git et des mises à jour. Elle se désactive séparément.',
+    'Activez l’IA pour détecter les agents locaux. Discutez par arbre de travail, acceptez les messages de commit avec Tab, résumez les changements, vérifiez les risques, résolvez les conflits et modifiez les brouillons Actions. MeiMei indique la progression de l’IA, de Git et des mises à jour. Elle se désactive séparément. L’IA vérifie les imports et la logique des résolutions proposées.',
   轻量设计: 'Léger dès la conception',
   轻量设计说明:
     'Une petite interface native utilise les WebView et Git du système. Les vues se chargent à la demande, les redimensionnements sont regroupés par image, les listes sont virtualisées et les lectures sont limitées et annulables. Les projets inactifs libèrent leurs données lourdes, tandis que les écritures Git se terminent en sécurité.',
@@ -101,7 +101,7 @@ export const catalog: Record<Key, string> = {
     'Deux rangées d’onglets pour réorganiser, changer de groupe ou ouvrir une fenêtre séparée.',
   暂存与历史: 'Modifications et historique',
   暂存历史说明:
-    'Indexez un bloc ou les lignes sélectionnées dans les différences unifiées et côte à côte, mettez les changements en évidence dans Blame et suivez les renommages. Le graphe conserve les liens de parenté réels dans des voies stables, avec des groupes de droites alignés et de courtes courbes pour les transitions uniformes et dégagées. Verrouillez les filtres et choisissez parmi trois densités.',
+    'Indexez un bloc ou les lignes sélectionnées dans les différences unifiées et côte à côte, mettez les changements en évidence dans Blame et suivez les renommages. Le graphe conserve les liens de parenté réels dans des voies stables, avec des groupes de droites alignés et de courtes courbes pour les transitions uniformes et dégagées. Verrouillez les filtres et choisissez parmi trois densités. Utilisez le raccourci de copie du système pour copier les informations des commits sélectionnés.',
   并行工作区: 'Worktrees parallèles',
   并行工作区说明:
     'Conserver les arbres de travail parallèles. Git-flow et Git LFS installé séparément se chargent à la demande.',

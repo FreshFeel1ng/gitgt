@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Activa la IA para detectar agentes locales. Chatea por árbol de trabajo, acepta mensajes de commit con Tab, resume cambios, comprueba riesgos, resuelve conflictos y edita borradores de Actions. MeiMei muestra el progreso de IA, Git y las actualizaciones. Puedes desactivarla por separado.',
+    'Activa la IA para detectar agentes locales. Chatea por árbol de trabajo, acepta mensajes de commit con Tab, resume cambios, comprueba riesgos, resuelve conflictos y edita borradores de Actions. MeiMei muestra el progreso de IA, Git y las actualizaciones. Puedes desactivarla por separado. La IA revisa las importaciones y la lógica de las soluciones propuestas.',
   轻量设计: 'Ligero desde el diseño',
   轻量设计说明:
     'Una pequeña interfaz nativa usa WebView y Git del sistema. Las vistas se cargan bajo demanda, los cambios de tamaño se agrupan por fotograma, las listas se virtualizan y las lecturas tienen límites y se pueden cancelar. Los proyectos inactivos liberan datos pesados y las escrituras de Git terminan de forma segura.',
@@ -100,7 +100,7 @@ export const catalog: Record<Key, string> = {
     'Dos filas de pestañas para ordenar proyectos, cambiar grupos o abrir otra ventana.',
   暂存与历史: 'Cambios e historial',
   暂存历史说明:
-    'Prepara bloques o líneas seleccionadas en las diferencias unificadas y en paralelo, resalta los cambios en Blame y sigue los renombres. El gráfico conserva los padres reales en carriles estables, con grupos de rectas alineados y curvas cortas para transiciones uniformes con espacio suficiente. Bloquea los filtros y elige entre tres densidades.',
+    'Prepara bloques o líneas seleccionadas en las diferencias unificadas y en paralelo, resalta los cambios en Blame y sigue los renombres. El gráfico conserva los padres reales en carriles estables, con grupos de rectas alineados y curvas cortas para transiciones uniformes con espacio suficiente. Bloquea los filtros y elige entre tres densidades. Copia la información de los commits seleccionados con el atajo de copia del sistema.',
   并行工作区: 'Worktrees paralelos',
   并行工作区说明:
     'Conservar árboles de trabajo paralelos. Git-flow y Git LFS instalado por separado se cargan al abrirlos.',
