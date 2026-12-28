@@ -73,7 +73,7 @@ import {
   type GraphLayoutRow,
 } from '../lib/gitGraphLayout'
 import { applyGitLanePalette, gitLaneColor, gitLaneKeys } from '../lib/gitGraphColors'
-import { copyText } from '../lib/clipboard'
+import { copyText as copyGitText } from '../lib/clipboard'
 import { logGitError, reportGitError } from '../lib/gitErrors'
 import { Icon } from './Icon'
 import { GitGraphFiles } from './GitGraphFiles'
@@ -448,6 +448,11 @@ export function GitGraphView({
         offset: 0,
       },
     )
+  const cancelMessageCopy = useCallback(() => {
+    if (!copyId.current) return
+    void api.gitCancelRead(copyId.current).catch(() => {})
+    copyId.current = ''
+  }, [])
   const sidebarVisible = useSettings((s) => s.sidebarVisible),
     activityView = useUi((s) => s.activityView),
     activeRoot = useWorkspace((s) => s.activeRootId)
@@ -1568,16 +1573,13 @@ export function GitGraphView({
           ) ?? last.pages[0]
         if (page) retainGitGraph(root, last.signature, page)
       } else navigation.delete(root)
-      if (copyId.current) {
-        void api.gitCancelRead(copyId.current).catch(() => {})
-        copyId.current = ''
-      }
+      cancelMessageCopy()
       generation.current++
       pendingPageShift.current = null
       scrollToStartGeneration.current = null
       if (queryId.current) void api.gitCancelRead(queryId.current).catch(() => {})
     },
-    [root],
+    [root, cancelMessageCopy],
   )
   useEffect(() => {
     const jump = (event: Event) => {
@@ -1711,10 +1713,7 @@ export function GitGraphView({
       presentedSignature.current = ''
       generation.current++
       filesVersion.current++
-      if (copyId.current) {
-        void api.gitCancelRead(copyId.current).catch(() => {})
-        copyId.current = ''
-      }
+      cancelMessageCopy()
       if (queryId.current) void api.gitCancelRead(queryId.current).catch(() => {})
       if (filesId.current) void api.gitCancelRead(filesId.current).catch(() => {})
       setSuspended(document.visibilityState === 'hidden' || !document.hasFocus())
@@ -1744,7 +1743,7 @@ export function GitGraphView({
       document.removeEventListener('visibilitychange', wake)
       window.removeEventListener('pointerdown', wake, true)
     }
-  }, [root])
+  }, [root, cancelMessageCopy])
   useLayoutEffect(() => {
     const node = table.current
     if (!node) return
@@ -2014,6 +2013,10 @@ export function GitGraphView({
         ),
       )
       .join('\n\n')
+  const copyText = (text: string, label?: string) => {
+    cancelMessageCopy()
+    return copyGitText(text, label)
+  }
   const copyCommitInfo = (items: GitGraphCommit[]) =>
     void copyText(formatCommitInfo(items), t('git.graph.copy'))
   const copySelectedRows = (event: React.ClipboardEvent | React.KeyboardEvent) => {
@@ -2040,19 +2043,23 @@ export function GitGraphView({
     if (!items.length) return
     event.preventDefault()
     if ('clipboardData' in event && event.clipboardData) {
+      cancelMessageCopy()
       event.clipboardData.setData('text/plain', formatCommitInfo(items))
     } else copyCommitInfo(items)
   }
   const copyMessage = async (commit: GitGraphCommit) => {
-    if (copyId.current) void api.gitCancelRead(copyId.current).catch(() => {})
+    cancelMessageCopy()
     const id = `copy-message:${crypto.randomUUID()}`
     copyId.current = id
+    const label = t('git.graph.copyMessage')
     try {
-      const message = await api.gitRebaseMessage(root, id, commit.sha)
-      if (copyId.current === id) await copyText(message, t('git.graph.copyMessage'))
+      await copyGitText(
+        api.gitRebaseMessage(root, id, commit.sha),
+        label,
+        () => copyId.current === id,
+      )
     } catch (error) {
-      if (copyId.current === id && errorCode(error) !== 'git.readCancelled')
-        reportGitError(error, root, t('git.graph.copyMessage'))
+      if (copyId.current === id) reportGitError(error, root, label)
     } finally {
       if (copyId.current === id) copyId.current = ''
     }

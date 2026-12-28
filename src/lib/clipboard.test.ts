@@ -9,12 +9,64 @@ beforeEach(() => {
 afterEach(() => {
   document.body.replaceChildren()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   if (clipboardDescriptor) Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
   else Reflect.deleteProperty(navigator, 'clipboard')
   if (commandDescriptor) Object.defineProperty(document, 'execCommand', commandDescriptor)
   else Reflect.deleteProperty(document, 'execCommand')
 })
+function deferredClipboard() {
+  class Item {
+    constructor(readonly data: Record<string, Promise<Blob>>) {}
+  }
+  vi.stubGlobal('ClipboardItem', Item)
+  const write = vi.fn(async ([item]: Item[]) => {
+    await item.data['text/plain']
+  })
+  const writeText = vi.fn().mockResolvedValue(undefined)
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { write, writeText } })
+  return { write, writeText }
+}
 describe('clipboard compatibility', () => {
+  it('starts the write in the gesture and supplies the complete text after the read', async () => {
+    const { write, writeText } = deferredClipboard()
+    let resolve!: (value: string) => void
+    const pending = writeClipboard(new Promise<string>((done) => (resolve = done)))
+    expect(write).toHaveBeenCalledOnce()
+    const data = write.mock.calls[0][0][0].data['text/plain']
+    const message = '修复\n\n  first line\nsecond line 🧪'
+    resolve(message)
+    await pending
+    const blob = await data
+    expect(blob.type).toBe('text/plain')
+    const reader = new FileReader()
+    const loaded = new Promise((done) => (reader.onloadend = done))
+    reader.readAsText(blob)
+    await loaded
+    expect(reader.result).toBe(message)
+    expect(writeText).not.toHaveBeenCalled()
+  })
+  it('preserves read errors even when the WebView rejects before consuming the item', async () => {
+    const { write, writeText } = deferredClipboard()
+    write.mockRejectedValue(new Error('denied'))
+    const error = { code: 'git.readCancelled' }
+    await expect(writeClipboard(Promise.reject(error))).rejects.toBe(error)
+    await writeClipboard(Promise.resolve('body'))
+    expect(writeText.mock.calls).toEqual([['body']])
+  })
+  it('never supplies stale data or retries after another action supersedes the request', async () => {
+    const { write, writeText } = deferredClipboard()
+    let active = true
+    const pending = writeClipboard(Promise.resolve('old'), () => active)
+    active = false
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    expect(write).toHaveBeenCalledOnce()
+    expect(writeText).not.toHaveBeenCalled()
+    vi.stubGlobal('ClipboardItem', undefined)
+    await writeClipboard(Promise.resolve('old'), () => active)
+    await writeClipboard(Promise.resolve('new'))
+    expect(writeText.mock.calls).toEqual([['new']])
+  })
   it('uses the modern API without creating a fallback element', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })

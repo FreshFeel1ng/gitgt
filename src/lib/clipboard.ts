@@ -1,6 +1,29 @@
 /** Write text through the modern API or the system WebView's legacy copy command. */
-export async function writeClipboard(text: string): Promise<void> {
+export async function writeClipboard(
+  text: string | Promise<string>,
+  current = () => true,
+): Promise<void> {
   let apiError: unknown
+  if (typeof text !== 'string') {
+    // WebKit checks user activation when write starts. Defer only the data, not the write.
+    if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+      const data = text.then((value) => {
+        if (!current()) throw new DOMException('Copy cancelled', 'AbortError')
+        return new Blob([value], { type: 'text/plain' })
+      })
+      try {
+        const item = new ClipboardItem({ 'text/plain': data })
+        await Promise.all([data, navigator.clipboard.write([item])])
+        return
+      } catch (error) {
+        // A WebView may reject the item before consuming its data. Preserve source errors.
+        await data
+        apiError = error
+      }
+    }
+    text = await text
+    if (!current()) return
+  }
   if (navigator.clipboard?.writeText) {
     try {
       await navigator.clipboard.writeText(text)
@@ -9,6 +32,7 @@ export async function writeClipboard(text: string): Promise<void> {
       apiError = error
     }
   }
+  if (!current()) return
   if (typeof document.execCommand !== 'function')
     throw apiError instanceof Error ? apiError : new Error('Clipboard is unavailable')
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null

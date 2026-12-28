@@ -6,6 +6,8 @@ import { installTooltips } from '../../../shared/tooltip'
 import { GitGraphView } from './GitGraphView'
 import { api, type GitGraphDetail, type GitGraphLabel, type GitGraphPage } from '../lib/ipc'
 import { copyText } from '../lib/clipboard'
+import * as clipboard from '../../../lib/clipboard'
+import { useUi } from '../store/ui'
 import { useWorkspace } from '../store/workspace'
 import { useGit } from '../store/git'
 import { useSettings } from '../store/settings'
@@ -2674,7 +2676,7 @@ it('locates a nonresident detached HEAD when selecting Current branch without sw
   }
 })
 
-it('copies only rendered graph labels and shows every reference for the selected SHA', async () => {
+function setupCopyGraph() {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(
     'ResizeObserver',
@@ -2744,13 +2746,27 @@ it('copies only rendered graph labels and shows every reference for the selected
   const host = document.createElement('div')
   document.body.append(host)
   const renderer = createRoot(host)
-  try {
+  const mount = async () => {
     await act(async () => renderer.render(<GitGraphView root={root} hideToolbar />))
     await act(async () => vi.waitFor(() => expect(api.gitGraphPage).toHaveBeenCalled()))
     await act(async () => vi.waitFor(() => expect(host.textContent).toContain(commit.subject)))
-    const row = [...host.querySelectorAll<HTMLElement>('[role="row"]')].find((item) =>
+    return [...host.querySelectorAll<HTMLElement>('[role="row"]')].find((item) =>
       item.textContent?.includes(commit.subject),
     )!
+  }
+  const dispose = async () => {
+    await act(async () => renderer.unmount())
+    host.remove()
+    gitGraphNavigation.delete(root)
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  }
+  return { mount, dispose, root, host, commit, commitTime, allLabels }
+}
+it('copies only rendered graph labels and shows every reference for the selected SHA', async () => {
+  const { mount, dispose, root, host, commit, commitTime, allLabels } = setupCopyGraph()
+  try {
+    const row = await mount()
     expect(row.lastElementChild?.classList.contains('text-fg-emphasis-light')).toBe(true)
     expect(host.querySelector('span[title="origin"].text-fg-emphasis-light')?.textContent).toBe(
       'origin',
@@ -2849,11 +2865,63 @@ it('copies only rendered graph labels and shows every reference for the selected
       t('git.graph.copyReferences'),
     )
   } finally {
-    await act(async () => renderer.unmount())
-    host.remove()
-    gitGraphNavigation.delete(root)
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
+    await dispose()
+  }
+})
+it('starts message copy on click, honors later copies and separates Git and clipboard failures', async () => {
+  const { mount, dispose, root, commit } = setupCopyGraph()
+  try {
+    const row = await mount()
+    const actual = await vi.importActual<typeof import('../lib/clipboard')>('../lib/clipboard')
+    vi.mocked(copyText).mockImplementation(actual.copyText)
+    const toast = vi.spyOn(useUi.getState(), 'toast').mockImplementation(() => {})
+    const failure = vi.spyOn(useUi.getState(), 'showGitFailure').mockImplementation(() => {})
+    const written: string[] = []
+    const write = vi
+      .spyOn(clipboard, 'writeClipboard')
+      .mockImplementation(async (source, current) => {
+        const text = await source
+        if (!current || current()) written.push(text)
+      })
+    const click = async (label: string) => {
+      await act(async () => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })))
+      const button = [...document.querySelectorAll<HTMLButtonElement>('[data-menu-index]')].find(
+        (item) => item.textContent?.trim() === label,
+      )!
+      const before = write.mock.calls.length
+      await act(async () => {
+        button.click()
+        expect(write).toHaveBeenCalledTimes(before + 1)
+      })
+    }
+    const label = t('git.graph.copyMessage')
+    const message = 'subject\n\n  full body\nsecond line'
+    let resolve!: (value: string) => void
+    const read = vi.spyOn(api, 'gitRebaseMessage').mockResolvedValue(message)
+    read.mockReturnValueOnce(new Promise<string>((done) => (resolve = done)))
+    await click(label)
+    expect(read).toHaveBeenCalledWith(root, expect.any(String), commit.sha)
+    expect(toast).not.toHaveBeenCalled()
+    await click(t('git.graph.copySha'))
+    expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[0][1])
+    await act(async () => resolve('stale'))
+    await click(label)
+    expect(written).toEqual([commit.sha, message])
+    expect(toast).toHaveBeenCalledTimes(2)
+    expect(toast).toHaveBeenLastCalledWith(label, 'success')
+    read.mockRejectedValueOnce(new Error('missing commit'))
+    await click(label)
+    expect(failure).toHaveBeenCalledWith(
+      expect.objectContaining({ root, operation: label, message: 'missing commit' }),
+    )
+    expect(toast).toHaveBeenCalledTimes(2)
+    write.mockRejectedValueOnce(new Error('denied'))
+    await click(label)
+    expect(toast).toHaveBeenLastCalledWith('denied', 'error')
+    expect(failure).toHaveBeenCalledOnce()
+  } finally {
+    vi.mocked(copyText).mockReset()
+    await dispose()
   }
 })
 it('locates resident commits during a pending page read and restores a deep tab position with one fresh page', async () => {
