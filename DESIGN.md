@@ -664,6 +664,7 @@ explicitly selected. Missing remote destinations remain empty until selection, t
 text and a dashed border with a “created on push” label; known remote refs keep their normal style.
 Unchecking an untracked branch clears its pending tracking choice and destination; unchecking Track
 also clears that virtual destination while leaving the selected branch in its indeterminate state.
+When Track clears an inherited target whose name differs from the local branch, reuse that same mixed state. The destination menu keeps the local name available even when the selected upstream differs.
 Branch/tag browser single clicks locate without dismissal; selection checkboxes remain independent.
 All-branches and tag dialogs have a top-right Close; refresh precedes filtering/search, and list-level
 checkboxes align with the corresponding list edge. Reference filters use short All/Local/Remote labels.

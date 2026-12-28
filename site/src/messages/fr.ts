@@ -14,7 +14,7 @@ export const catalog: Record<Key, string> = {
     '21 palettes locales, thèmes clairs/sombres et interface soignée avec commandes alignées et navigation fluide. Polices distinctes et huit langues.',
   软件用途: 'À quoi sert GitGT ?',
   软件用途说明:
-    'Un client graphique pour gérer dépôts, branches, commits, différences et worktrees.',
+    'Client Git pour dépôts, branches, commits, différences et worktrees. Publiez les branches sous leur nouveau nom.',
   需要安装Git: 'Faut-il aussi installer Git ?',
   需要安装Git说明:
     'Oui, un Git système fonctionnel est nécessaire. Inutile de le réinstaller. Git LFS est facultatif.',

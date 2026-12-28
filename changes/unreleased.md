@@ -1,5 +1,7 @@
 # Unreleased
 
+- Push renamed branches under the new local name from the destination menu or by toggling Track off and on. Refresh the after-commit target and prefer the tracked Pull source when a same-name branch is missing.
+
 - Select an Agent, model source and reasoning effort for each of ten AI tasks. Existing settings remain the default.
 - Opt into AI operations for repository queries, navigation and step-by-step confirmed Git writes. Stop on changed targets, failures or high risk. Keep commits and pushes manual.
 

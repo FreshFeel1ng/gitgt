@@ -11,6 +11,10 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## Renamed branch destinations
+
+React tests cover the Push destination menu, mixed selection, Track, select-all, existing and missing remote names, manually selected targets and identical local and remote display names. Commit and Pull tests check changed tracking and fallback choices. A native test uses two disposable local Git repositories to rename a tracked branch, reject a stale request, publish the new name and verify both the new upstream and the unchanged old remote tip.
+
 ## AI operations and task models
 
 Frontend tests with simulated Agent and Git responses exercise plan rejection, route inheritance,

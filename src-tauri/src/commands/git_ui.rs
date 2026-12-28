@@ -1362,6 +1362,73 @@ mod selection_tests {
     use super::super::git_test_repo::TestRepo;
     use super::*;
     #[test]
+    fn renamed_local_branch_can_publish_its_new_name_without_moving_the_old_upstream() {
+        let local = TestRepo::new();
+        let remote = TestRepo::new();
+        remote.git(&["config", "core.bare", "true"]);
+        local.git(&[
+            "remote",
+            "add",
+            "origin",
+            remote.root.join(".git").to_str().unwrap(),
+        ]);
+        local.write("file", "old");
+        let old = local.commit("base");
+        local.git(&["switch", "-c", "topic/old"]);
+        local.git(&["push", "-u", "origin", "topic/old"]);
+        rename_branch(
+            local.path(),
+            &BranchTarget {
+                kind: "local".into(),
+                name: "topic/old".into(),
+            },
+            "topic/new",
+        )
+        .unwrap();
+        local.write("file", "new");
+        let new = local.commit("new commit");
+        let upstream = || {
+            local
+                .git(&["rev-parse", "--abbrev-ref", "@{upstream}"])
+                .trim()
+                .to_string()
+        };
+        assert_eq!(upstream(), "origin/topic/old");
+        let snapshot = repository_refs(local.path(), None).unwrap();
+        let mut request = PushSelection {
+            remote: "origin".into(),
+            expected_url: snapshot.remotes[0].url.clone(),
+            branches: vec![PushBranch {
+                local: "topic/new".into(),
+                remote: "topic/new".into(),
+                sha: old.clone(),
+                remote_sha: None,
+                track: true,
+            }],
+            force: false,
+            tags: false,
+            tag_snapshot: snapshot.tag_snapshot,
+            retry_snapshot: None,
+        };
+        assert!(push_selection(local.path(), &request).is_err());
+        assert_eq!(upstream(), "origin/topic/old");
+        request.branches[0].sha = new.clone();
+        assert!(push_selection(local.path(), &request)
+            .unwrap()
+            .tracking_error
+            .is_none());
+        assert_eq!(upstream(), "origin/topic/new");
+        assert_eq!(
+            remote.git(&["rev-parse", "refs/heads/topic/new"]).trim(),
+            new
+        );
+        assert_eq!(
+            remote.git(&["rev-parse", "refs/heads/topic/old"]).trim(),
+            old
+        );
+    }
+
+    #[test]
     fn push_pins_refs_sets_tracking_and_protects_remote_updates() {
         let local = TestRepo::new();
         let remote = TestRepo::new();

@@ -1012,6 +1012,140 @@ it('chooses an existing push destination from a searchable remote branch menu', 
   }
 })
 
+it.each(['track', 'branch', 'all'] as const)(
+  'lets a renamed branch target its local name via %s',
+  async (choice) => {
+    const exists = choice === 'branch'
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    )
+    applyLocale('en')
+    const initial = useGit.getState()
+    const initialWorkspace = useWorkspace.getState()
+    const root = '/push-renamed-test'
+    useGit.setState({ busy: null })
+    useWorkspace.setState({
+      roots: [{ id: root, name: 'Push tracking', isGitRepo: true }],
+      activeRootId: root,
+    })
+    vi.spyOn(useGit.getState(), 'loadBranches').mockResolvedValue(undefined)
+    vi.spyOn(useGit.getState(), 'refresh').mockResolvedValue(undefined)
+    const refs: GitRepositoryRefs = {
+      head: 'a'.repeat(40),
+      current: 'topic/new',
+      tagSnapshot: '',
+      remotes: [
+        { name: 'origin', url: '/remote.git' },
+        { name: 'topic', url: '/topic.git' },
+      ],
+      refs: [
+        // A remote-tracking ref with the same display name must never be submitted as a local source.
+        { name: 'topic/new', kind: 'remote', sha: '9'.repeat(40), upstream: '' },
+        { name: 'topic/new', kind: 'local', sha: 'b'.repeat(40), upstream: 'origin/topic/old' },
+        { name: 'origin/main', kind: 'remote', sha: 'a'.repeat(40), upstream: '' },
+        { name: 'origin/topic/old', kind: 'remote', sha: 'e'.repeat(40), upstream: '' },
+        ...(exists
+          ? [
+              {
+                name: 'origin/topic/new',
+                kind: 'remote' as const,
+                sha: 'f'.repeat(40),
+                upstream: '',
+              },
+            ]
+          : []),
+        { name: 'origin/release', kind: 'remote', sha: 'd'.repeat(40), upstream: '' },
+      ],
+    }
+    vi.spyOn(api, 'gitRepositoryRefs').mockResolvedValue(refs)
+    vi.spyOn(api, 'gitCancelRead').mockResolvedValue(undefined)
+    const pushSelection = vi
+      .spyOn(api, 'gitPushSelection')
+      .mockResolvedValue({ output: '', trackingError: null })
+    const host = document.createElement('div')
+    document.body.append(host)
+    const renderer = createRoot(host)
+    try {
+      await act(async () =>
+        renderer.render(
+          <GitRepositoryDialog root={root} mode="push" onClose={() => {}} onChanged={() => {}} />,
+        ),
+      )
+      await act(async () => vi.waitFor(() => expect(api.gitRepositoryRefs).toHaveBeenCalledOnce()))
+
+      const name = 'topic/new'
+      const branch = host.querySelector<HTMLInputElement>('input[aria-label="topic/new"]')!
+      const track = host.querySelector<HTMLInputElement>(
+        `input[aria-label="${t('git.repo.trackBranch', { branch: name })}"]`,
+      )!
+      const destination = host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${t('git.repo.destination', { branch: name })}"]`,
+      )!
+      const submit = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+        (button) => button.textContent?.trim() === t('git.push'),
+      )!
+      const target = exists ? name : t('git.repo.newRemoteBranch', { branch: name })
+      expect(destination.textContent).toContain('topic/old')
+      expect(track.checked).toBe(true)
+      await act(async () => track.click())
+      expect(branch.indeterminate).toBe(true)
+      expect(destination.textContent).not.toContain('topic/old')
+      expect(submit.disabled).toBe(true)
+      const all = host.querySelector<HTMLInputElement>(
+        `input[aria-label="${t('git.repo.selectAll')}"]`,
+      )!
+      await act(async () => ({ track, branch, all })[choice].click())
+      expect(branch.checked).toBe(true)
+      expect(track.checked).toBe(true)
+      expect(destination.textContent).toContain(target)
+      expect(submit.disabled).toBe(false)
+      const pick = async (text: string) => {
+        await act(async () => destination.click())
+        const options = [
+          ...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] button'),
+        ].filter((button) => button.textContent?.trim() === text)
+        expect(options).toHaveLength(1)
+        await act(async () => options[0].click())
+      }
+      await pick('release')
+      await act(async () => track.click())
+      expect(destination.textContent).toContain('release')
+      expect(branch.checked).toBe(true)
+      await act(async () => track.click())
+      expect(destination.textContent).toContain('release')
+      await pick(target)
+      expect(pushSelection).not.toHaveBeenCalled()
+      await act(async () => submit.click())
+      expect(pushSelection).toHaveBeenCalledOnce()
+      expect(pushSelection.mock.calls[0][1]).toMatchObject({
+        remote: 'origin',
+        force: false,
+        branches: [
+          {
+            local: name,
+            remote: name,
+            sha: 'b'.repeat(40),
+            remoteSha: exists ? 'f'.repeat(40) : null,
+            track: true,
+          },
+        ],
+      })
+    } finally {
+      await act(async () => renderer.unmount())
+      host.remove()
+      useGit.setState(initial, true)
+      useWorkspace.setState(initialWorkspace, true)
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  },
+)
+
 it('shows an untracked current branch as mixed and syncs its tracking choice with the destination', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   vi.stubGlobal(

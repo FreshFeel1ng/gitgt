@@ -13,7 +13,7 @@ export const catalog = {
     '21 local palettes, light/dark themes and a refined UI with aligned controls and smooth navigation. Separate interface/diff fonts and eight languages.',
   软件用途: 'What is GitGT for?',
   软件用途说明:
-    'A Git desktop client for managing repositories, branches, commits, diffs and worktrees in a clear graphical workspace.',
+    'A graphical Git client for repositories, branches, commits, diffs and worktrees. Push renamed branches under their new names.',
   需要安装Git: 'Do I need to install Git?',
   需要安装Git说明:
     'Yes. GitGT uses system Git. An existing working installation is sufficient. Git LFS is optional.',

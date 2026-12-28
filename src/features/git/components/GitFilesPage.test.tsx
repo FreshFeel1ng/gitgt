@@ -882,6 +882,23 @@ describe('Git file status workflow', () => {
         },
       ],
     })
+    // A separate Push dialog can establish a different upstream while this editor stays mounted.
+    await act(async () => {
+      useGit.setState({
+        branches: {
+          [repository]: {
+            ...branches,
+            branches: branches.branches.map((branch) => ({ ...branch, upstream: 'origin/review' })),
+          },
+        },
+      })
+    })
+    const tracked = host.querySelector<HTMLInputElement>(
+      `input[aria-label="${t('git.pushAfterCommitTo', { branch: 'origin/review' })}"]`,
+    )!
+    expect(tracked.closest('label')?.textContent).toContain('origin/review')
+    expect(tracked.closest('label')?.textContent).not.toContain('origin/feature')
+    expect(tracked.closest('label')?.querySelector('.text-warning')).toBeNull()
   })
   it('disables signing until a key is configured and keeps sign-off independent', async () => {
     status = { ...blank(), staged: [{ path: 'new.txt', status: 'A' }] }

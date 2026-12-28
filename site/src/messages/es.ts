@@ -13,7 +13,8 @@ export const catalog: Record<Key, string> = {
   个性外观说明:
     '21 paletas locales, temas claros/oscuros y una interfaz cuidada con controles alineados y navegación fluida. Fuentes independientes y ocho idiomas.',
   软件用途: '¿Para qué sirve GitGT?',
-  软件用途说明: 'Un cliente gráfico para repositorios, ramas, commits, diferencias y worktrees.',
+  软件用途说明:
+    'Cliente Git para repositorios, ramas, commits, diferencias y worktrees. Puedes publicar ramas con su nuevo nombre.',
   需要安装Git: '¿También debo instalar Git?',
   需要安装Git说明:
     'Sí, necesitas un Git del sistema que funcione. No debes reinstalarlo. Git LFS es opcional.',

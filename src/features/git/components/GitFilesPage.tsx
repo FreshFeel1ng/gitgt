@@ -150,7 +150,8 @@ export function GitFilesPage({ root }: { root: string }) {
   const branchPushChoice = firstPushChoices[currentBranchName]
   const pushChecked: boolean | 'mixed' = untrackedBranch ? (branchPushChoice ?? 'mixed') : push
   const shouldPushAfterCommit = forcePush || (untrackedBranch ? branchPushChoice === true : push)
-  const activeFirstPushPlan = firstPushPlan?.branch === currentBranchName ? firstPushPlan : null
+  const activeFirstPushPlan =
+    untrackedBranch && firstPushPlan?.branch === currentBranchName ? firstPushPlan : null
   const firstPushTarget = activeFirstPushPlan?.remote
     ? `${activeFirstPushPlan.remote}/${currentBranchName}`
     : ''

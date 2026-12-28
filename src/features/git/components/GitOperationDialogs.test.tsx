@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { api, type GitRepositoryRefs } from '../lib/ipc'
 import defaults from '../lib/gitPreferenceDefaults.json'
+import { t } from '../i18n'
 import { GitPullDialog } from './GitPullDialog'
 import GitFetchDialog from './GitFetchDialog'
 
@@ -116,3 +117,45 @@ it('discards a late Fetch metadata read after the repository changes', async () 
   )
   expect(api.gitCancelRead).toHaveBeenCalled()
 })
+
+it.each([false, true])(
+  'falls back to the configured upstream after rename only when a same-name Pull source is absent (%s)',
+  async (sameName) => {
+    const local = 'topic/new'
+    vi.mocked(api.gitRepositoryRefs).mockResolvedValue({
+      ...refs,
+      current: local,
+      refs: [
+        { name: local, kind: 'local', sha: refs.head, upstream: 'origin/topic/old' },
+        refs.refs[1],
+        { name: 'origin/topic/old', kind: 'remote', sha: 'd'.repeat(40), upstream: '' },
+        ...(sameName
+          ? [
+              {
+                name: 'origin/topic/new',
+                kind: 'remote' as const,
+                sha: 'c'.repeat(40),
+                upstream: '',
+              },
+            ]
+          : []),
+      ],
+    })
+    await act(async () => renderer.render(<GitPullDialog root="/repo" onClose={() => {}} />))
+    const picker = host.querySelector<HTMLButtonElement>(
+      `button[aria-label="${t('git.pull.remoteBranch')}"]`,
+    )!
+    expect(picker.textContent).toContain(sameName ? local : 'topic/old')
+    await click(picker)
+    await click(
+      [...document.querySelectorAll<HTMLButtonElement>('[data-context-menu] button')].find(
+        (node) => node.textContent?.trim() === 'main',
+      )!,
+    )
+    await click([...host.querySelectorAll<HTMLButtonElement>('button')].at(-1)!)
+    expect(storeMock.pullSelection).toHaveBeenLastCalledWith(
+      '/repo',
+      expect.objectContaining({ remoteBranch: 'main', localBranch: local }),
+    )
+  },
+)

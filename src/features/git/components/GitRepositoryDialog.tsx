@@ -33,10 +33,29 @@ import { jumpToGitCommit } from '../lib/gitGraphState'
 import { dismissOnBackdrop } from './dialogBackdrop'
 import { GitDialogs, type GitDialog } from './GitDialogs'
 import { branchContextMenuItems } from './branchContextMenu'
+import { branchOnRemote, branchesOnRemote } from '../lib/remoteBranches'
 import { orderBranchesForDisplay } from '../lib/branchOrder'
 
 const GitCleanupDialog = lazy(() => import('./GitCleanupDialog'))
-type Draft = { selected: boolean; remote: string; track: boolean }
+type Draft = { selected: boolean; remote: string; track: boolean; inherited?: boolean }
+
+function pushRowState(draft?: Draft): boolean | 'mixed' {
+  return draft?.selected ? (draft.remote ? true : 'mixed') : false
+}
+
+function selectPushRow(ref: GitRepositoryRef, draft: Draft, selected: boolean): Draft {
+  if (!selected && !ref.upstream) return { selected, track: false, remote: '' }
+  if (selected && !draft.remote) return { selected, track: true, remote: ref.name }
+  return { ...draft, selected }
+}
+
+function toggleTracking(ref: GitRepositoryRef, draft: Draft, track: boolean): Draft {
+  // A local rename keeps the old upstream. Only reset an inherited, differently named target.
+  if (!track && (!ref.upstream || (draft.inherited && draft.remote !== ref.name)))
+    return { selected: draft.selected, track, remote: '' }
+  return { ...draft, track, remote: draft.remote || (track ? ref.name : '') }
+}
+
 const id = (ref: GitRepositoryRef) => `${ref.kind}:${ref.name}`
 export function GitRepositoryDialog({
   root,
@@ -242,15 +261,14 @@ export function GitRepositoryDialog({
   }, [load])
   useEffect(() => {
     if (!snapshot) return
-    const next: Record<string, Draft> = {}
+    const next: Record<string, Draft> = Object.create(null)
     for (const ref of snapshot.refs.filter((ref) => ref.kind === 'local')) {
-      const upstream = ref.upstream.startsWith(`${remote}/`)
-        ? ref.upstream.slice(remote.length + 1)
-        : ''
+      const upstream = branchOnRemote(ref.upstream, remote)
       next[ref.name] = {
         selected: ref.name === snapshot.current,
         remote: upstream || (ref.upstream ? ref.name : ''),
         track: Boolean(upstream),
+        inherited: Boolean(upstream),
       }
     }
     setDrafts(next)
@@ -402,12 +420,15 @@ export function GitRepositoryDialog({
   const all =
     headerRefs.length > 0 &&
     headerRefs.every((ref) =>
-      mode === 'push' ? drafts[ref.name]?.selected : !eligible(ref) || selected.has(id(ref)),
+      mode === 'push'
+        ? pushRowState(drafts[ref.name]) === true
+        : !eligible(ref) || selected.has(id(ref)),
     )
   const loadedAll = refs.length > 0 && refs.every((ref) => !eligible(ref) || selected.has(id(ref)))
-  const remoteBranches = (snapshot?.refs ?? [])
-    .filter((ref) => ref.kind === 'remote' && ref.name.startsWith(`${remote}/`))
-    .map((ref) => ref.name.slice(remote.length + 1))
+  const remoteBranches = useMemo(
+    () => branchesOnRemote(pushSnapshot, remote),
+    [pushSnapshot, remote],
+  )
   const setAll = (targets: GitRepositoryRef[], checked: boolean) =>
     setSelected((current) => {
       const next = new Set(current)
@@ -419,22 +440,23 @@ export function GitRepositoryDialog({
       }
       return next
     })
-  const update = (ref: GitRepositoryRef, change: Partial<Draft>) =>
-    setDrafts((current) => ({ ...current, [ref.name]: { ...current[ref.name], ...change } }))
-  const selectPushBranch = (ref: GitRepositoryRef, checked: boolean) => {
-    const draft = drafts[ref.name]
-    if (!ref.upstream) {
-      update(
-        ref,
-        checked
-          ? { selected: true, track: true, remote: draft?.remote || ref.name }
-          : { selected: false, track: false, remote: '' },
-      )
-    } else update(ref, { selected: checked })
-  }
+  const updatePushRows = (
+    targets: GitRepositoryRef[],
+    change: (ref: GitRepositoryRef, draft: Draft) => Draft,
+  ) =>
+    setDrafts((current) => {
+      const next = { ...current }
+      for (const ref of targets) {
+        const draft = current[ref.name]
+        if (draft) next[ref.name] = change(ref, draft)
+      }
+      return next
+    })
+  const selectPushRows = (targets: GitRepositoryRef[], checked: boolean) =>
+    updatePushRows(targets, (ref, draft) => selectPushRow(ref, draft, checked))
   const selection =
     mode === 'push'
-      ? (snapshot?.refs.filter((ref) => drafts[ref.name]?.selected) ?? [])
+      ? (snapshot?.refs.filter((ref) => ref.kind === 'local' && drafts[ref.name]?.selected) ?? [])
       : [...selectedRecords.current.values()].filter((ref) => selected.has(id(ref)))
   const submitLabel =
     mode === 'push'
@@ -726,25 +748,7 @@ export function GitRepositoryDialog({
                     locked || (mode === 'push' ? !headerRefs.length : !headerRefs.some(eligible))
                   }
                   onChange={(checked) =>
-                    mode === 'push'
-                      ? setDrafts((current) => {
-                          const next = { ...current }
-                          for (const ref of refs) {
-                            const draft = next[ref.name]
-                            next[ref.name] = !ref.upstream
-                              ? checked
-                                ? {
-                                    ...draft,
-                                    selected: true,
-                                    track: true,
-                                    remote: draft?.remote || ref.name,
-                                  }
-                                : { ...draft, selected: false, track: false, remote: '' }
-                              : { ...draft, selected: checked }
-                          }
-                          return next
-                        })
-                      : setAll(localRefs, checked)
+                    mode === 'push' ? selectPushRows(refs, checked) : setAll(localRefs, checked)
                   }
                 />
                 <span
@@ -806,16 +810,19 @@ export function GitRepositoryDialog({
                         ref.kind === 'remote' && (snapshot?.remotes.length ?? 0) > 1
                           ? `${ref.name.split('/')[0]}.`
                           : ''
-                      const destination = drafts[ref.name]?.remote ?? ''
-                      const destinations = [
-                        ...new Set([...remoteBranches, ...(destination ? [destination] : [])]),
-                      ]
-                      const destinationExists = remoteBranches.includes(destination)
-                      const pushSelection = drafts[ref.name]?.selected ?? false
-                      const selectionState: boolean | 'mixed' =
-                        pushSelection && !ref.upstream && !drafts[ref.name]?.track
-                          ? 'mixed'
-                          : pushSelection
+                      const draft = drafts[ref.name]
+                      const destination = draft?.remote ?? ''
+                      const destinations =
+                        mode === 'push'
+                          ? [
+                              ...new Set([
+                                ref.name,
+                                ...remoteBranches,
+                                ...(destination ? [destination] : []),
+                              ]),
+                            ]
+                          : []
+                      const destinationExists = remoteBranches.has(destination)
                       const onlyLocal = mode === 'branches' && ref.kind === 'local' && !ref.upstream
                       const usedByWorktree =
                         mode === 'branches' &&
@@ -909,11 +916,11 @@ export function GitRepositoryDialog({
                           <Checkbox
                             label={branchLabel}
                             showTip={usedByWorktree}
-                            checked={mode === 'push' ? selectionState : selected.has(id(ref))}
+                            checked={mode === 'push' ? pushRowState(draft) : selected.has(id(ref))}
                             disabled={locked || (mode === 'branches' && !eligible(ref))}
                             onChange={(checked) =>
                               mode === 'push'
-                                ? selectPushBranch(ref, checked)
+                                ? selectPushRows([ref], checked)
                                 : setSelected((current) => {
                                     const next = new Set(current)
                                     if (checked) {
@@ -960,33 +967,28 @@ export function GitRepositoryDialog({
                                 value={destination}
                                 disabled={locked}
                                 onPick={(value) =>
-                                  update(ref, {
+                                  updatePushRows([ref], (branch, current) => ({
+                                    selected: current.selected,
                                     remote: value,
-                                    ...(!ref.upstream ? { track: true } : {}),
-                                  })
+                                    track: !branch.upstream || current.track,
+                                  }))
                                 }
                                 options={destinations.map((branch) => ({
                                   id: branch,
-                                  label:
-                                    branch === destination && !destinationExists
-                                      ? t('git.repo.newRemoteBranch', { branch })
-                                      : branch,
+                                  label: !remoteBranches.has(branch)
+                                    ? t('git.repo.newRemoteBranch', { branch })
+                                    : branch,
                                 }))}
                               />
                               <span className="flex items-center justify-center">
                                 <Checkbox
                                   label={t('git.repo.trackBranch', { branch: ref.name })}
-                                  checked={drafts[ref.name]?.track ?? false}
+                                  checked={draft?.track ?? false}
                                   disabled={locked}
                                   onChange={(checked) =>
-                                    update(ref, {
-                                      track: checked,
-                                      ...(!checked && !ref.upstream
-                                        ? { remote: '' }
-                                        : checked && !drafts[ref.name]?.remote
-                                          ? { remote: ref.name }
-                                          : {}),
-                                    })
+                                    updatePushRows([ref], (branch, current) =>
+                                      toggleTracking(branch, current, checked),
+                                    )
                                   }
                                 />
                               </span>
