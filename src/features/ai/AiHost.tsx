@@ -283,7 +283,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         ? [
             'Start with exactly one line in the form Summary: <one-sentence conclusion>.',
             riskReview
-              ? 'For a pre-commit risk review, add RiskLevel: 1-5 and RiskLabel: using exactly one of these labels: 1 无风险可提交, 2 可优化可提交, 3 有风险可提交, 4 有风险不建议提交, 5 风险请勿提交.'
+              ? 'For a pre-commit risk review, add RiskLevel: 1-5 and RiskLabel: using exactly one of these labels: 1 无风险可提交, 2 可优化可提交, 3 有风险可提交, 4 有风险不建议提交, 5 风险请勿提交. Use the highest applicable level. Reserve 1 and 2 for sufficiently reviewed changes without identified risks. Use at least 3 for risks, at least 4 if missing context prevents verification of essential behavior. Ask for user confirmation in Summary for any risk or insufficient context.'
               : '',
             scoredSummary
               ? 'For an AI summary, add Score: <integer 0-100> near the beginning.'
@@ -324,7 +324,10 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           root,
           route: chosenRoute,
           scope: task.scope,
-          prompt,
+          prompt:
+            riskReview && (!full || context.truncated)
+              ? `${prompt}\nThe supplied evidence is partial. Explicitly request user confirmation and identify what remains unverified. Do not conclude that the complete change is safe to commit.`
+              : prompt,
           label: requestLabel,
           fingerprint: context.fingerprint,
           full,

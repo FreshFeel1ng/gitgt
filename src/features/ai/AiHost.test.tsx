@@ -137,13 +137,26 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     expect(vi.mocked(aiApi.run).mock.calls[1][0].prompt).toContain('> Quote me\nnext')
     expect(vi.mocked(aiApi.run).mock.calls[1][0].scope.items).toEqual([file])
     await act(async () => finish())
+    vi.mocked(aiApi.context).mockResolvedValueOnce({
+      fingerprint: 'partial',
+      estimatedTokens: 10,
+      large: false,
+      truncated: true,
+    })
     await act(async () => reviewAi(root, { kind: 'staged' }, 'Vérifier avant validation', 'risk'))
-    expect(vi.mocked(aiApi.run).mock.calls[2][0].prompt).toContain('RiskLevel: 1-5')
+    const risk = vi.mocked(aiApi.run).mock.calls[2][0].prompt
+    expect(risk).toContain('RiskLevel: 1-5')
+    expect(risk).toContain('代码逻辑、语法、类型、导入导出和功能回归')
+    expect(risk).toContain('风险或上下文不足')
+    expect(risk).toContain('请用户确认')
+    expect(risk).toContain('The supplied evidence is partial')
+    expect(risk).toContain('at least 4 if missing context')
     await act(async () => finish())
     await act(async () => reviewAi(root, { kind: 'changes' }, 'Résumé'))
     const summary = vi.mocked(aiApi.run).mock.calls[3][0].prompt
     expect(summary).toContain('Score: <integer 0-100>')
-    expect(summary).not.toContain('审查正确性')
+    expect(summary).not.toContain('功能回归')
+    expect(summary).not.toContain('The supplied evidence is partial')
     expect(summary).not.toContain('RiskLevel:')
     await act(async () => finish())
     await act(async () =>
