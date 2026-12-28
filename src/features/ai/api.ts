@@ -57,6 +57,7 @@ export type AiReply = {
   recovered: boolean
   context?: ContextUsage
   historySaved?: boolean
+  history?: AiHistory
 }
 export type AiMessage = { role: string; text: string; at: number; usage?: Usage }
 export type AiBehaviorKind =

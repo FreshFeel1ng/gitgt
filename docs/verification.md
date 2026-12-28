@@ -11,6 +11,13 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## AI request and streaming regression
+
+On macOS, 25 native AI tests and 18 focused frontend tests covered draft preemption,
+cancellation cleanup, login cache refresh, stale Codex events, first-chunk rendering,
+long replies and saved history. These checks used fixtures and mocked frontend IPC.
+The installed package was not timed against Dev.
+
 ## v0.1.19 Agent startup regression
 
 On macOS, a minimal desktop environment with only the system PATH and basic user variables

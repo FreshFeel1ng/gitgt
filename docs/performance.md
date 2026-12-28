@@ -4,7 +4,11 @@ All production budgets live in `app.config.json`; the limits are 60 KiB for init
 
 ## Startup and view lifetime
 
-MeiMei loads only the current locale’s phrase bank on demand. Download progress reuses the updater’s existing progress events and does not start a timer or reload the character. The AI dialog caches theme colors across stream frames. The operation wash translates one gradient layer. Native hide and focus loss pause recurring motion
+MeiMei loads only the current locale’s phrase bank on demand. Download progress reuses the updater’s existing progress events and does not start a timer or reload the character. The AI dialog caches theme colors across stream frames. Agent discovery, context collection and
+execution run on blocking workers. On macOS, repeated lookups reuse the login environment until
+redetection, including known missing keys. The first stream chunk paints without a typing delay.
+Successful conversation turns return the bounded display history with the reply, avoiding a second
+disk read on the sending path. The operation wash translates one gradient layer. Native hide and focus loss pause recurring motion
 and memory sampling. The waiting clock runs only while visible before the first text arrives.
 Hidden or closed conversations coalesce incoming chunks without scheduling paint frames. The native
 request may complete while the view is closed, and reopening uses its latest result.

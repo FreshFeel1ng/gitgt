@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -148,8 +149,18 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
   }
   const scroll = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+  const quoteReply = useCallback((text: string) => {
+    setReplyTarget(
+      text
+        .split(/\r?\n/)
+        .map((line) => `> ${line}`)
+        .join('\n'),
+    )
+    setQuoteExpanded(false)
+    composer.current?.focus({ preventScroll: true })
+  }, [])
   const composing = useRef(false)
-  const compositionEnded = useRef(0)
+  const compositionEnded = useRef(-Infinity)
   const following = useRef(true)
   const [followingUi, setFollowingUi] = useState(true)
   const currentSettings = useRef(settings)
@@ -318,6 +329,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         if (answer === 'cancel' || !alive.current || taskId.current !== id) return
         full = answer === 'full'
       }
+      let receiving = true
       const reply = await aiApi.run(
         {
           id,
@@ -335,7 +347,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           carryHistory,
         },
         (text, reset) => {
-          if (!alive.current || taskId.current !== id) return
+          if (!receiving || !alive.current || taskId.current !== id) return
           if (reset) {
             stopStreamFrame()
             setStream('')
@@ -345,6 +357,14 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
         },
       )
       if (!alive.current || taskId.current !== id) return
+      receiving = false
+      stopStreamFrame()
+      if (reply.history) {
+        historyRequest.current++
+        setHistory(reply.history)
+        setTaskLabel('')
+        setStream('')
+      } else setStream(reply.text)
       if (reply.recovered) setNotice(t('AI 已恢复会话'))
       if (reviewing) {
         const resultText =
@@ -386,14 +406,12 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
           })
         }
       }
-      stopStreamFrame()
       if (reply.historySaved === false) {
-        setStream(reply.text)
         setError(t('AI 回复未保存'))
-      } else if (task.conversation === false) setStream(reply.text)
-      else {
+      } else if (task.conversation !== false && !reply.history) {
+        // Older adapters can return a final reply without the saved conversation.
         const loaded = await load()
-        if (alive.current && taskId.current === id) setStream(loaded ? '' : reply.text)
+        if (loaded && alive.current && taskId.current === id) setStream('')
       }
       if (alive.current && taskId.current === id)
         window.dispatchEvent(
@@ -483,13 +501,13 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
       if ((event as CustomEvent<string>).detail !== root) return
       const running = aiBackground(root)
       setBackground(running)
-      if (previousBackground && !running && openRef.current) load()
+      if (previousBackground && !running && openRef.current && !taskId.current) load()
       previousBackground = running
     }
     let disposed = false
     let unlistenHistory: (() => void) | undefined
     void listen<string>('gitgt:ai-history', (event) => {
-      if (event.payload === root && !taskId.current) load()
+      if (event.payload === root && openRef.current && !taskId.current) load()
     })
       .then((unlisten) => {
         if (disposed) unlisten()
@@ -948,16 +966,7 @@ export default function AiHost({ root, name }: { root: string; name: string }) {
                 locale={locale}
                 status={status}
                 query={search}
-                onReply={(text) => {
-                  setReplyTarget(
-                    text
-                      .split(/\r?\n/)
-                      .map((line) => `> ${line}`)
-                      .join('\n'),
-                  )
-                  setQuoteExpanded(false)
-                  composer.current?.focus({ preventScroll: true })
-                }}
+                onReply={quoteReply}
               />
               {taskLabel && (
                 <div className="ai-message ai-user">
@@ -1395,7 +1404,8 @@ const AiMessageContent = memo(function AiMessageContent({
   text: string
   locale: string
 }) {
-  if (text.startsWith('diff --git') || text.startsWith('{')) return <pre>{text}</pre>
+  if (text.length > 16000 || text.startsWith('diff --git') || text.startsWith('{'))
+    return <pre>{text}</pre>
   const lines = text.split(/\r?\n/)
   let fenced = false
   const metadata = lines.map((line) => {
@@ -1471,14 +1481,16 @@ function AiStreamingContent({
   useLayoutEffect(() => {
     const old = previous.current
     previous.current = text
-    if (!active || reduced || !text.startsWith(old) || old === text) return
+    if (!active || reduced || !old || !text.startsWith(old) || old === text) return
     if (text.length - old.length > 64) return
     const tail = Array.from(text.slice(old.length))
     if (tail.length > 32 || /[\`<>\[\]#*]/.test(tail.join(''))) return
-    let visible = old.length
-    setDisplay({ text, visible, decode: '' })
+    // Reveal the first character immediately. Each new chunk also settles the previous tail.
+    let visible = old.length + tail[0].length
+    if (tail.length === 1) return
+    setDisplay({ text, visible, decode: '✦' })
     const step = Math.max(1, Math.ceil(tail.length / 7))
-    let index = 0
+    let index = 1
     const timer = window.setInterval(() => {
       visible += tail.slice(index, index + step).join('').length
       index += step
@@ -1542,10 +1554,7 @@ const AiMessages = memo(function AiMessages({
           <div key={index} className={`ai-message ai-${message.role}`}>
             {message.role === 'user' ? (
               <AiUserMessageContent text={message.text} />
-            ) : message.role === 'assistant' &&
-              message.text.length <= 16000 &&
-              !message.text.startsWith('diff --git') &&
-              !message.text.startsWith('{') ? (
+            ) : message.role === 'assistant' ? (
               <AiMessageContent text={message.text} locale={locale} />
             ) : (
               <pre>{message.text}</pre>

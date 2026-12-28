@@ -108,8 +108,10 @@ export function setAiBackground(root: string, id: string, running: boolean) {
 export const aiBackground = (root: string) => background.has(root)
 export const aiForegroundActive = (root: string) => foreground.has(root)
 export function setAiForeground(root: string, id: string, kind: AiScope['kind'] | null) {
-  if (kind) foreground.set(root, { id, kind })
-  else if (foreground.get(root)?.id === id) foreground.delete(root)
+  if (kind) {
+    foreground.set(root, { id, kind })
+    automatic.get(root)?.()
+  } else if (foreground.get(root)?.id === id) foreground.delete(root)
   window.dispatchEvent(new CustomEvent(AI_BUSY_EVENT, { detail: root }))
 }
 export function useAiRunning(root: string, kind: AiScope['kind']) {
@@ -136,7 +138,6 @@ export const AI_LOCATE_EVENT = 'gitgt:ai-locate'
 export const aiLabel = (locale: string, key: Key, params?: Record<string, string>) =>
   translate((useSettings.getState().locale || locale) as Locale, key, params)
 export function openAi(root: string, task: AiTask | null = null) {
-  automatic.get(root)?.()
   if (task || !awaiting.has(root)) awaiting.set(root, task)
   while (awaiting.size > 32) awaiting.delete(awaiting.keys().next().value!)
   window.dispatchEvent(new CustomEvent(AI_EVENT, { detail: root }))

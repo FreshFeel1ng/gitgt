@@ -5,6 +5,7 @@ import type { GitStatus } from '../git/lib/ipc'
 import { aiApi, type AiContext } from './api'
 import { completeCommitSubject, useCommitSuggestion } from './commit-suggestion'
 import { normalizeAi } from './preferences'
+import { setAiForeground } from './entry'
 
 it('suspends automatic work while unfocused, cancels obsolete reads and reuses a fresh matching draft', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
@@ -131,8 +132,33 @@ it('reuses a draft when unchanged content moves between the index and worktree',
     expect(context).toHaveBeenCalledTimes(2)
     expect(run).toHaveBeenCalledTimes(1)
     expect(host.textContent).toBe('fix: demo')
+    const project = '/ai-stable-draft'
+    context.mockResolvedValue({ ...snapshot, draftFingerprint: 'changed' })
+    let finish!: (reply: { text: string; recovered: boolean }) => void
+    run.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const cancel = vi.spyOn(aiApi, 'cancel').mockResolvedValue(undefined)
+    await act(async () => renderer.render(<Probe status={worktree} epoch={3} />))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    const draftId = run.mock.calls[1][0].id
+    await act(async () => {
+      setAiForeground(project, 'chat', 'chat')
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(cancel).toHaveBeenCalledWith(draftId)
+    await act(async () => finish({ text: 'obsolete', recovered: false }))
+    expect(host.textContent).not.toContain('obsolete')
+    await act(async () => renderer.render(<Probe status={worktree} epoch={4} />))
+    await act(async () => vi.advanceTimersByTimeAsync(1000))
+    expect(context).toHaveBeenCalledTimes(3)
+    expect(run).toHaveBeenCalledTimes(2)
   } finally {
     await act(async () => renderer.unmount())
+    setAiForeground('/ai-stable-draft', 'chat', null)
     host.remove()
     vi.restoreAllMocks()
     vi.useRealTimers()

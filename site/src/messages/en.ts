@@ -1,7 +1,7 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Enable AI to detect local Agents. Chat per worktree, accept commit suggestions with Tab, summarize changes, check risks before committing, resolve conflicts and edit Actions drafts. Toggle MeiMei separately for live AI, Git and update progress. AI reviews logic and imports before commits and during merges. Confirm flagged risks.',
+    'Enable AI to detect local Agents. Worktree chats stream replies and take priority over commit drafts. Accept drafts with Tab, summarize changes, check risks, resolve conflicts and edit Actions drafts. Toggle MeiMei for AI, Git and update progress. AI checks logic and imports before commits and during conflicts. Confirm risks.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
     'A small native shell uses system WebView and Git. Git views load on demand, resize updates are batched per frame, lists are virtualized, and reads are cancellable and bounded. Inactive projects release heavy data while Git writes finish safely.',

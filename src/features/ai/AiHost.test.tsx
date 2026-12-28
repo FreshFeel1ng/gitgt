@@ -78,11 +78,11 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     truncated: false,
   })
   let push!: (text: string, reset?: boolean) => void
-  let finish!: () => void
+  let finish!: (history?: Awaited<ReturnType<typeof aiApi.history>>) => void
   vi.spyOn(aiApi, 'run').mockImplementation((_request, onText) => {
     push = onText!
     return new Promise((resolve) => {
-      finish = () => resolve({ text: 'final', recovered: false })
+      finish = (history) => resolve({ text: 'final', recovered: false, history })
     })
   })
   const previous = useSettings.getState().ai
@@ -98,6 +98,16 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
       openAi(root, { label: 'test', scope: { kind: 'chat' }, prompt: 'test', conversation: false }),
     )
     expect(document.querySelector('.ai-waiting')).not.toBeNull()
+    await act(async () => {
+      push('首段回复')
+      vi.advanceTimersByTime(16)
+    })
+    expect(content()).toContain('首段回复')
+    await act(async () => {
+      push('🌟')
+      vi.advanceTimersByTime(16)
+    })
+    expect(content()).toContain('首段回复🌟')
     await act(async () => window.dispatchEvent(new Event('blur')))
     await act(async () => {
       push('discard')
@@ -110,6 +120,11 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     await act(async () => vi.advanceTimersByTime(500))
     expect(content()).toBe('visible' + '!'.repeat(500))
     expect(document.querySelector('.ai-waiting')).toBeNull()
+    await act(async () => {
+      push('z'.repeat(16000) + '最后一行')
+      vi.advanceTimersByTime(32)
+    })
+    expect(content()).toContain('最后一行')
     await act(async () =>
       document
         .querySelector<HTMLButtonElement>('.ai-message.ai-assistant .ai-row button:nth-child(2)')!
@@ -136,7 +151,18 @@ it('coalesces hidden stream chunks, resumes the latest text and leaves no waitin
     await act(async () => vi.advanceTimersByTimeAsync(1))
     expect(vi.mocked(aiApi.run).mock.calls[1][0].prompt).toContain('> Quote me\nnext')
     expect(vi.mocked(aiApi.run).mock.calls[1][0].scope.items).toEqual([file])
-    await act(async () => finish())
+    const historyReads = vi.mocked(aiApi.history).mock.calls.length
+    await act(async () =>
+      finish({ messages: [{ role: 'assistant', text: 'final', at: 2 }], usage: [] }),
+    )
+    expect(vi.mocked(aiApi.history)).toHaveBeenCalledTimes(historyReads)
+    expect(content()).toBeUndefined()
+    expect(document.querySelector('.ai-message.ai-assistant')?.textContent).toContain('final')
+    await act(async () => {
+      push('late')
+      vi.advanceTimersByTime(32)
+    })
+    expect(content()).toBeUndefined()
     vi.mocked(aiApi.context).mockResolvedValueOnce({
       fingerprint: 'partial',
       estimatedTokens: 10,

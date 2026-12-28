@@ -66,43 +66,64 @@ static LOGIN_ENV: parking_lot::Mutex<Option<std::collections::HashMap<String, St
     parking_lot::Mutex::new(None);
 
 #[cfg(target_os = "macos")]
-fn login_environment() -> std::collections::HashMap<String, String> {
+fn login_value(name: &str, provider_variable: bool) -> Option<String> {
     let mut cached = LOGIN_ENV.lock();
-    if let Some(environment) = cached.as_ref() {
-        return environment.clone();
+    let environment = cached.get_or_insert_with(|| {
+        let mut names = [
+            "PATH",
+            "CODEX_CLI_PATH",
+            "CLAUDE_CLI_PATH",
+            "CODEX_HOME",
+            "CLAUDE_CONFIG_DIR",
+            "CODEX_API_KEY",
+            "DASHSCOPE_API_KEY",
+            "OPENAI_API_KEY",
+            "OPENAI_BASE_URL",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_OAUTH_TOKEN",
+            "ANTHROPIC_MODEL",
+            "GEMINI_API_KEY",
+            "GOOGLE_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "OPENCODE_CONFIG",
+            "OPENCODE_CONFIG_DIR",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        names.extend(
+            default_codex_home()
+                .as_deref()
+                .map(codex_env_names)
+                .unwrap_or_default(),
+        );
+        let mut values = shell_environment(&names);
+        // Remember absent keys as well. A missing optional header must not start
+        // another login shell on every turn or model-list refresh.
+        for key in names {
+            values.entry(key).or_default();
+        }
+        values
+    });
+    cached_login_value(environment, name, provider_variable, shell_environment)
+}
+
+#[cfg(target_os = "macos")]
+fn cached_login_value(
+    environment: &mut std::collections::HashMap<String, String>,
+    name: &str,
+    provider_variable: bool,
+    read: impl FnOnce(&[String]) -> std::collections::HashMap<String, String>,
+) -> Option<String> {
+    if provider_variable && !environment.contains_key(name) && environment.len() < 128 {
+        let value = read(&[name.to_owned()]).remove(name).unwrap_or_default();
+        environment.insert(name.to_owned(), value);
     }
-    let mut names = [
-        "PATH",
-        "CODEX_CLI_PATH",
-        "CLAUDE_CLI_PATH",
-        "CODEX_HOME",
-        "CLAUDE_CONFIG_DIR",
-        "CODEX_API_KEY",
-        "DASHSCOPE_API_KEY",
-        "OPENAI_API_KEY",
-        "OPENAI_BASE_URL",
-        "ANTHROPIC_API_KEY",
-        "ANTHROPIC_AUTH_TOKEN",
-        "ANTHROPIC_BASE_URL",
-        "CLAUDE_CODE_OAUTH_TOKEN",
-        "ANTHROPIC_MODEL",
-        "GEMINI_API_KEY",
-        "GOOGLE_API_KEY",
-        "GOOGLE_APPLICATION_CREDENTIALS",
-        "OPENCODE_CONFIG",
-        "OPENCODE_CONFIG_DIR",
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    names.extend(
-        default_codex_home()
-            .as_deref()
-            .map(codex_env_names)
-            .unwrap_or_default(),
-    );
-    let environment = shell_environment(&names);
-    *cached = Some(environment.clone());
     environment
+        .get(name)
+        .filter(|value| !value.is_empty())
+        .cloned()
 }
 
 #[cfg(target_os = "macos")]
@@ -157,7 +178,7 @@ fn configured_env(name: &str) -> Option<std::ffi::OsString> {
     }
     #[cfg(target_os = "macos")]
     {
-        login_environment().get(name).map(std::ffi::OsString::from)
+        login_value(name, false).map(std::ffi::OsString::from)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -180,7 +201,7 @@ fn provider_env(name: &str) -> Option<String> {
     }
     #[cfg(target_os = "macos")]
     {
-        shell_environment(&[name.to_owned()]).remove(name)
+        login_value(name, true)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -248,8 +269,8 @@ fn search_dirs() -> Vec<PathBuf> {
     #[cfg(target_os = "macos")]
     {
         dirs.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-        if let Some(path) = login_environment().get("PATH") {
-            dirs.extend(std::env::split_paths(path));
+        if let Some(path) = login_value("PATH", false) {
+            dirs.extend(std::env::split_paths(&path));
         }
     }
     if let Some(home) = home() {
@@ -787,6 +808,40 @@ pub fn configure_provider(
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn login_cache_remembers_missing_provider_keys_until_refresh() {
+        let mut values = std::collections::HashMap::new();
+        let key = "CUSTOM_HEADER";
+        assert_eq!(
+            cached_login_value(&mut values, key, false, |_| unreachable!()),
+            None
+        );
+        for _ in 0..3 {
+            assert_eq!(
+                cached_login_value(&mut values, key, true, |_| Default::default()),
+                None
+            );
+        }
+        assert_eq!(
+            cached_login_value(&mut values, key, true, |_| unreachable!()),
+            None
+        );
+        values.clear();
+        let read = |names: &[String]| {
+            assert_eq!(names, [key]);
+            [(key.into(), "configured".into())].into()
+        };
+        assert_eq!(
+            cached_login_value(&mut values, key, true, read).as_deref(),
+            Some("configured")
+        );
+        assert_eq!(
+            cached_login_value(&mut values, key, true, |_| unreachable!()).as_deref(),
+            Some("configured")
+        );
+    }
+
     #[test]
     fn codex_uses_only_active_provider_environment_before_discovery() {
         let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

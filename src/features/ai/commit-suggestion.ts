@@ -4,7 +4,7 @@ import { useUi } from '../git/store/ui'
 import { isWindowForeground, observeWindowForeground } from '../../lib/application-visibility'
 import type { AiPreferences } from './preferences'
 import { errorMessage, type AiScope } from './api'
-import { bindAutomatic, setAiBackground } from './entry'
+import { aiForegroundActive, bindAutomatic, setAiBackground } from './entry'
 
 // Only repair model-generated prefixes. Never rewrite a user's draft or a concrete ID.
 export function completeCommitSubject(
@@ -94,19 +94,21 @@ export function useCommitSuggestion(
       disposed = true
       setLoading(false)
       setAiBackground(root, id, false)
-      if (active.current === id)
+      if (active.current === id) {
+        active.current = ''
         void import('./api').then(({ aiApi }) => aiApi.cancel(id)).catch(() => {})
+      }
     }
     const unbind = bindAutomatic(root, cancel)
     const timer = setTimeout(async () => {
       let fingerprint = ''
       try {
         const { aiApi } = await import('./api')
-        if (disposed || !foregroundRef.current) return
+        if (disposed || !foregroundRef.current || aiForegroundActive(root)) return
         const scope: AiScope = { kind: 'commitDraft' }
         active.current = id
         const context = await aiApi.context(root, scope, id, true)
-        if (disposed || !foregroundRef.current) return
+        if (disposed || !foregroundRef.current || aiForegroundActive(root)) return
         fingerprint = JSON.stringify([context.draftFingerprint ?? context.fingerprint, configKey])
         const previous = cache.get(root)
         const cacheable =

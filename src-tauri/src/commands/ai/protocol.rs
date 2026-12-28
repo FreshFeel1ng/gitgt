@@ -44,6 +44,8 @@ pub struct Reply {
     pub recovered: bool,
     pub context: Option<ContextUsage>,
     pub history_saved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub history: Option<super::HistoryView>,
     #[serde(skip_serializing)]
     pub session_usage: Option<Usage>,
 }
@@ -317,6 +319,18 @@ fn codex(
                 active_turn = Some(id.to_owned());
             }
         }
+        // A resumed thread can replay notifications from its previous turn. A turn
+        // identifier is authoritative only after turn/start or turn/started.
+        let turn_id = data["params"]["turnId"].as_str();
+        if matches!(
+            data["method"].as_str(),
+            Some("item/agentMessage/delta" | "item/completed")
+        ) && turn_id.is_some()
+            && (active_turn.is_some() || resuming && !turn.result.recovered)
+            && turn_id != active_turn.as_deref()
+        {
+            continue;
+        }
         match data["method"].as_str() {
             Some("turn/started") => {
                 if let Some(id) = data["params"]["turn"]["id"]
@@ -400,7 +414,9 @@ fn codex(
             }
             Some("turn/completed") => {
                 if let Some(id) = data["params"]["turn"]["id"].as_str() {
-                    if active_turn.as_deref().is_some_and(|active| active != id) {
+                    if active_turn.as_deref().is_some_and(|active| active != id)
+                        || (resuming && !turn.result.recovered && active_turn.is_none())
+                    {
                         continue;
                     }
                 }
@@ -840,9 +856,10 @@ printf '%s\n' '{"id":1,"result":{}}'
 read -r line
 read -r line
 printf '%s\n' '{"id":2,"result":{"thread":{"id":"existing"}}}'
+printf '%s\n' '{"method":"item/agentMessage/delta","params":{"turnId":"old","delta":"stale"}}' '{"method":"turn/completed","params":{"turn":{"id":"old","status":"completed"}}}'
 printf '%s\n' '{"method":"thread/tokenUsage/updated","params":{"turnId":"old","tokenUsage":{"last":{"inputTokens":14021,"outputTokens":145,"reasoningOutputTokens":85},"total":{"inputTokens":14021,"outputTokens":145,"reasoningOutputTokens":85}}}}'
 read -r line
-printf '%s\n' '{"id":4,"result":{"turn":{"id":"current"}}}' '{"method":"turn/started","params":{"turn":{"id":"current"}}}' '{"method":"item/agentMessage/delta","params":{"delta":"2"}}' '{"method":"thread/tokenUsage/updated","params":{"turnId":"current","tokenUsage":{"last":{"inputTokens":14234,"cachedInputTokens":14018,"outputTokens":5,"totalTokens":14239},"total":{"inputTokens":28255,"cachedInputTokens":14018,"outputTokens":150,"reasoningOutputTokens":85},"modelContextWindow":258400}}}' '{"method":"thread/tokenUsage/updated","params":{"turnId":"current","tokenUsage":{"last":{"inputTokens":14234,"cachedInputTokens":14018,"outputTokens":5,"totalTokens":14239},"total":{"inputTokens":28255,"cachedInputTokens":14018,"outputTokens":150,"reasoningOutputTokens":85},"modelContextWindow":258400}}}' '{"method":"turn/completed","params":{"turn":{"id":"current","status":"completed"}}}'"#;
+printf '%s\n' '{"id":4,"result":{"turn":{"id":"current"}}}' '{"method":"turn/started","params":{"turn":{"id":"current"}}}' '{"method":"item/agentMessage/delta","params":{"turnId":"current","delta":"2"}}' '{"method":"item/completed","params":{"turnId":"old","item":{"type":"agentMessage","text":"late"}}}' '{"method":"thread/tokenUsage/updated","params":{"turnId":"current","tokenUsage":{"last":{"inputTokens":14234,"cachedInputTokens":14018,"outputTokens":5,"totalTokens":14239},"total":{"inputTokens":28255,"cachedInputTokens":14018,"outputTokens":150,"reasoningOutputTokens":85},"modelContextWindow":258400}}}' '{"method":"thread/tokenUsage/updated","params":{"turnId":"current","tokenUsage":{"last":{"inputTokens":14234,"cachedInputTokens":14018,"outputTokens":5,"totalTokens":14239},"total":{"inputTokens":28255,"cachedInputTokens":14018,"outputTokens":150,"reasoningOutputTokens":85},"modelContextWindow":258400}}}' '{"method":"turn/completed","params":{"turn":{"id":"current","status":"completed"}}}'"#;
         let previous = Usage {
             input: 14021,
             output: 145,
@@ -880,6 +897,7 @@ printf '%s\n' '{"id":4,"result":{"turn":{"id":"current"}}}' '{"method":"turn/sta
                     ..Usage::default()
                 }
             );
+            assert_eq!(turn.result.text, "2");
             assert_eq!(turn.result.session_usage.unwrap().input, 28255);
             assert_eq!(turn.result.context.unwrap().used, 14239);
         }

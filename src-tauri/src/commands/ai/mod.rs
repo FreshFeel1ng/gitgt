@@ -9,7 +9,7 @@ use crate::{
     state::AppState,
 };
 use context::{Context, Scope};
-use parking_lot::Mutex;
+use parking_lot::{Condvar, Mutex};
 use protocol::{Event, Reply, Usage};
 use providers::{AgentInfo, Provider, Route};
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,10 @@ fn agent_error(value: &str) -> AppError {
 
 fn enabled(app: &AppHandle) -> AppResult<Value> {
     let preferences = crate::preferences::load_preferences(app.clone()).map_err(AppError::new)?;
+    enabled_settings(&preferences)
+}
+
+fn enabled_settings(preferences: &Value) -> AppResult<Value> {
     let ai = preferences.get("ai").cloned().unwrap_or_default();
     if ai["enabled"] != true {
         return Err(AppError::new("AI functionality is disabled."));
@@ -158,6 +162,7 @@ struct Job {
     background: bool,
 }
 static ACTIVE: LazyLock<Mutex<HashMap<String, Job>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static JOB_FINISHED: Condvar = Condvar::new();
 static HISTORY_LOCK: Mutex<()> = Mutex::new(());
 const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(30);
 const CONTEXT_CACHE_LIMIT: usize = 8;
@@ -211,24 +216,25 @@ struct ActiveJob {
 }
 impl ActiveJob {
     fn new(root: String, owner: &str, id: String, background: bool) -> AppResult<Self> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        let mut active = loop {
-            let active = ACTIVE.lock();
-            if let Some(job) = active.get(&root) {
-                if !background && job.background && std::time::Instant::now() < deadline {
-                    job.cancel.store(true, Ordering::Release);
-                    drop(active);
-                    std::thread::sleep(std::time::Duration::from_millis(30));
-                    continue;
-                }
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut active = ACTIVE.lock();
+        while let Some(job) = active.get(&root) {
+            if background || Instant::now() >= deadline {
+                break;
             }
-            if id.len() > 100 || id.is_empty() || active.len() >= 3 || active.contains_key(&root) {
-                return Err(AppError::new(
-                    "An AI task is already running. Stop it or wait for it to finish.",
-                ));
+            if job.background {
+                job.cancel.store(true, Ordering::Release);
+            } else if !job.cancel.load(Ordering::Acquire) {
+                break;
             }
-            break active;
-        };
+            // Let the previous process finish cleanup before admitting the next turn.
+            JOB_FINISHED.wait_until(&mut active, deadline);
+        }
+        if id.len() > 100 || id.is_empty() || active.len() >= 3 || active.contains_key(&root) {
+            return Err(AppError::new(
+                "An AI task is already running. Stop it or wait for it to finish.",
+            ));
+        }
         let cancel = Arc::new(AtomicBool::new(false));
         active.insert(
             root.clone(),
@@ -247,6 +253,7 @@ impl Drop for ActiveJob {
         let mut active = ACTIVE.lock();
         if active.get(&self.root).is_some_and(|job| job.id == self.id) {
             active.remove(&self.root);
+            JOB_FINISHED.notify_all();
         }
     }
 }
@@ -313,6 +320,26 @@ pub struct Conversation {
     context_fingerprint: String,
     session_context_floor: u64,
     session_usage: Option<Usage>,
+}
+
+// Only send the display state back with the completed turn, never the native session.
+#[derive(Clone, Serialize)]
+pub struct HistoryView {
+    messages: Vec<Message>,
+    usage: Vec<UsageDay>,
+    selection: Option<Route>,
+    context: Option<protocol::ContextUsage>,
+}
+
+impl From<Conversation> for HistoryView {
+    fn from(history: Conversation) -> Self {
+        Self {
+            messages: history.messages,
+            usage: history.usage,
+            selection: history.selection,
+            context: history.context,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -634,6 +661,14 @@ pub struct Request {
 }
 
 impl Request {
+    fn is_background(&self) -> bool {
+        !self.conversation
+            && matches!(
+                self.scope.kind.as_str(),
+                "commitDraft" | "staged" | "changes"
+            )
+    }
+
     fn allows_agent_override(&self) -> bool {
         (self.conversation && matches!(self.scope.kind.as_str(), "chat" | "action"))
             || (self.root.is_none()
@@ -719,10 +754,12 @@ pub(crate) fn status_available(ai: &Value) -> bool {
         && ai["agent"].as_str().is_some_and(providers::available)
 }
 
-#[tauri::command(async)]
-pub fn ai_detect(app: AppHandle) -> AppResult<Vec<AgentInfo>> {
+#[tauri::command]
+pub async fn ai_detect(app: AppHandle) -> AppResult<Vec<AgentInfo>> {
     enabled(&app)?;
-    let agents = providers::discover();
+    let agents = tauri::async_runtime::spawn_blocking(providers::discover)
+        .await
+        .map_err(|_| AppError::new("Agent discovery failed."))?;
     #[cfg(target_os = "macos")]
     {
         let handle = app.clone();
@@ -766,10 +803,9 @@ pub fn ai_secret_set(app: AppHandle, id: String, key: String) -> AppResult<()> {
     enabled(&app)?;
     providers::set_secret(&app, &id, &key)
 }
-#[tauri::command(async)]
-pub fn ai_context(
+#[tauri::command]
+pub async fn ai_context(
     app: AppHandle,
-    state: State<'_, AppState>,
     window: Window,
     root: String,
     scope: Scope,
@@ -778,22 +814,31 @@ pub fn ai_context(
     carry_history: Option<bool>,
 ) -> AppResult<Context> {
     let age = history_age_ms(&enabled(&app)?);
-    let root = state.authorize_window(window.label(), &root)?;
-    let job = ActiveJob::new(
-        root.to_string_lossy().into_owned(),
-        window.label(),
-        request_id.clone(),
-        background,
-    )?;
-    let mut context = context::collect(&app, &root, &scope, Some(&job.cancel))?;
-    if carry_history.unwrap_or(!background) {
-        let _lock = HISTORY_LOCK.lock();
-        let history = load(&app, &root, age)?;
-        context.carry_tokens =
-            (history.recent().len() + history.behavior_context(0).len()).div_ceil(3);
-    }
-    cache_context(&request_id, &context);
-    Ok(context)
+    let root = app
+        .state::<AppState>()
+        .authorize_window(window.label(), &root)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let job = ActiveJob::new(
+            root.to_string_lossy().into_owned(),
+            window.label(),
+            request_id.clone(),
+            background,
+        )?;
+        let mut context = context::collect(&app, &root, &scope, Some(&job.cancel))?;
+        if job.cancel.load(Ordering::Acquire) {
+            return Err(AppError::c("git.readCancelled"));
+        }
+        if carry_history.unwrap_or(!background) {
+            let _lock = HISTORY_LOCK.lock();
+            let history = load(&app, &root, age)?;
+            context.carry_tokens =
+                (history.recent().len() + history.behavior_context(0).len()).div_ceil(3);
+        }
+        cache_context(&request_id, &context);
+        Ok(context)
+    })
+    .await
+    .map_err(|_| AppError::new("Agent worker failed."))?
 }
 #[tauri::command(async)]
 pub fn ai_history(
@@ -1005,15 +1050,16 @@ fn compose_prompt(
     prompt
 }
 
-#[tauri::command(async)]
-pub fn ai_run(
+#[tauri::command]
+pub async fn ai_run(
     app: AppHandle,
-    state: State<'_, AppState>,
     window: Window,
     request: Request,
     events: Channel<Event>,
 ) -> AppResult<Reply> {
-    let ai = enabled(&app)?;
+    let preferences = crate::preferences::load_preferences(app.clone()).map_err(AppError::new)?;
+    let ai = enabled_settings(&preferences)?;
+    let locale = preferences["locale"].as_str().unwrap_or("en").to_owned();
     let age = history_age_ms(&ai);
     if request.prompt.len() > PROMPT_LIMIT
         || request.label.len() > PROMPT_LIMIT
@@ -1033,14 +1079,33 @@ pub fn ai_run(
     let root = request
         .root
         .as_ref()
-        .map(|root| state.authorize_window(window.label(), root))
+        .map(|root| {
+            app.state::<AppState>()
+                .authorize_window(window.label(), root)
+        })
         .transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        execute_request(app, window, request, events, root, provider, age, locale)
+    })
+    .await
+    .map_err(|_| AppError::new("Agent worker failed."))?
+}
+
+fn execute_request(
+    app: AppHandle,
+    window: Window,
+    request: Request,
+    events: Channel<Event>,
+    root: Option<PathBuf>,
+    provider: Option<Provider>,
+    age: u64,
+    locale: String,
+) -> AppResult<Reply> {
     let key = root
         .as_ref()
         .map(|root| root.to_string_lossy().into_owned())
         .unwrap_or_else(|| format!("@test:{}", window.label()));
-    let background =
-        !request.conversation && matches!(request.scope.kind.as_str(), "staged" | "changes");
+    let background = request.is_background();
     let manual_session = request.conversation && request.scope.kind == "chat";
     let carry_history = request.carry_history.unwrap_or(request.conversation);
     let started_at = now();
@@ -1105,10 +1170,8 @@ pub fn ai_run(
             snapshot.push_str("\nThe supplied context is limited. Avoid claiming a complete review of omitted changes.\n");
         }
     }
-    let preferences = crate::preferences::load_preferences(app.clone()).map_err(AppError::new)?;
-    let language = preferences["locale"].as_str().unwrap_or("en");
     if request.label != "Commit suggestion" {
-        instructions.push_str(&format!("\nDefault response language: {language}.\n"));
+        instructions.push_str(&format!("\nDefault response language: {locale}.\n"));
     }
     let task = if matches!(request.scope.kind.as_str(), "error" | "action") {
         redact(&request.prompt)
@@ -1279,6 +1342,9 @@ pub fn ai_run(
         }
         result.history_saved = save(&app, root, &mut history, age).is_ok();
         if result.history_saved {
+            if request.conversation {
+                result.history = Some(history.into());
+            }
             let _ = app.emit("gitgt:ai-history", root.to_string_lossy().to_string());
         }
     }
@@ -1289,6 +1355,27 @@ pub fn ai_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn completed_turn_exposes_only_display_history() {
+        let history = Conversation {
+            session: "native-session".into(),
+            context_fingerprint: "private-fingerprint".into(),
+            messages: vec![Message {
+                role: "assistant".into(),
+                text: "reply".into(),
+                at: 1,
+                usage: None,
+            }],
+            ..Default::default()
+        };
+        let view = serde_json::to_value(HistoryView::from(history)).unwrap();
+        assert_eq!(view["messages"][0]["text"], "reply");
+        assert_eq!(view.as_object().unwrap().len(), 4);
+        for field in ["messages", "usage", "selection", "context"] {
+            assert!(view.get(field).is_some());
+        }
+    }
+
     #[test]
     fn sensitive_agent_diagnostics_keep_only_safe_codes() {
         for (detail, code) in [
@@ -1329,9 +1416,37 @@ mod tests {
         assert!(validate_route(&ai, &request.route, request.allows_agent_override()).is_err());
         request.conversation = true;
         assert!(validate_route(&ai, &request.route, request.allows_agent_override()).is_ok());
+        request.scope.kind = "commitDraft".into();
+        assert!(!request.is_background());
+        request.conversation = false;
+        assert!(request.is_background());
+        request.conversation = true;
         request.scope.kind = "staged".into();
         assert!(validate_route(&ai, &request.route, request.allows_agent_override()).is_err());
     }
+    #[test]
+    fn foreground_turn_preempts_draft_and_waits_for_cancelled_turn_cleanup() {
+        let project = format!("priority:{}", uuid::Uuid::new_v4());
+        for background in [true, false] {
+            let previous =
+                ActiveJob::new(project.clone(), "window", "previous".into(), background).unwrap();
+            if !background {
+                previous.cancel.store(true, Ordering::Release);
+            }
+            let cleanup = std::thread::spawn(move || {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while !previous.cancel.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline);
+                    std::thread::yield_now();
+                }
+            });
+            let next = ActiveJob::new(project.clone(), "window", "chat".into(), false).unwrap();
+            cleanup.join().unwrap();
+            assert!(!next.cancel.load(Ordering::Acquire));
+            assert!(ActiveJob::new(project.clone(), "window", "draft".into(), true).is_err());
+        }
+    }
+
     #[test]
     fn shared_worktree_jobs_are_serialized_across_windows_and_other_worktrees_are_independent() {
         let project = format!("test-project:{}", now());
