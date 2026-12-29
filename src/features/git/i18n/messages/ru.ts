@@ -313,6 +313,10 @@ export const ru: Record<string, string> = {
   'error.git.notTracked': 'Нельзя восстановить {path}: файл больше не находится в индексе.',
   'error.git.noCommitToUndo': 'В текущей ветке нет коммита для отмены',
   'error.git.noCommitToReset': 'В текущей ветке нет коммита для сброса',
+  'error.git.undoParentUnavailable':
+    'Не удалось прочитать родительский коммит. Для неглубокого клона сначала загрузите более раннюю историю.',
+  'error.git.indexPathCollision':
+    'Замена файла каталогом или наоборот затрагивает и «{path}». Выберите этот путь и повторите попытку.',
   'error.git.detachedUndo': 'HEAD отсоединён; единственный коммит нельзя отменить',
   'error.git.noRemote': 'В репозитории не настроен удалённый репозиторий',
   'error.git.invalidSha': 'Недопустимый идентификатор коммита',

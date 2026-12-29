@@ -313,6 +313,10 @@ export const ja: Record<string, string> = {
   'error.git.notTracked': '{path} を復元できません：ファイルがインデックスにありません。',
   'error.git.noCommitToUndo': '現在のブランチには取り消せるコミットがありません',
   'error.git.noCommitToReset': '現在のブランチにはリセット先のコミットがありません',
+  'error.git.undoParentUnavailable':
+    '親コミットを読み取れません。浅いクローンの場合は、先に古い履歴を取得してください。',
+  'error.git.indexPathCollision':
+    'ファイルとディレクトリの置き換えは「{path}」にも影響します。このパスも選択して再試行してください。',
   'error.git.detachedUndo': 'HEAD が分離されているため、唯一のコミットは取り消せません',
   'error.git.noRemote': 'このリポジトリにはリモートが設定されていません',
   'error.git.invalidSha': '不正なコミット ID です',

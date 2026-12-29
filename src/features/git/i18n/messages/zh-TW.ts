@@ -286,6 +286,8 @@ export const zhTW: Record<string, string> = {
   'error.git.notTracked': '無法還原 {path}：該檔案已不在暫存區中。',
   'error.git.noCommitToUndo': '目前分支還沒有提交，無法復原',
   'error.git.noCommitToReset': '目前分支還沒有可重設到的提交',
+  'error.git.undoParentUnavailable': '無法讀取父提交。若是淺層複製，請先取得更早的歷史。',
+  'error.git.indexPathCollision': '檔案與目錄互換時還需選取「{path}」。請一併選取後重試。',
   'error.git.detachedUndo': '目前處於分離 HEAD，無法復原唯一的一次提交',
   'error.git.noRemote': '目前儲存庫沒有設定遠端',
   'error.git.invalidSha': '無效的 commit id',

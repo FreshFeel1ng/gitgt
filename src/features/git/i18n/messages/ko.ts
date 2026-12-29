@@ -308,6 +308,10 @@ export const ko: Record<string, string> = {
   'error.git.notTracked': '{path}을(를) 복원할 수 없습니다. 파일이 더 이상 인덱스에 없습니다.',
   'error.git.noCommitToUndo': '현재 브랜치에 되돌릴 커밋이 없습니다',
   'error.git.noCommitToReset': '현재 브랜치에는 재설정할 커밋이 없습니다',
+  'error.git.undoParentUnavailable':
+    '부모 커밋을 읽을 수 없습니다. 얕은 복제라면 이전 기록을 먼저 가져오세요.',
+  'error.git.indexPathCollision':
+    '파일과 디렉터리를 서로 바꾸면 “{path}”에도 영향을 줍니다. 이 경로도 선택한 후 다시 시도하세요.',
   'error.git.detachedUndo': 'HEAD가 분리되어 있어 유일한 커밋을 되돌릴 수 없습니다',
   'error.git.noRemote': '이 저장소에는 원격이 설정되어 있지 않습니다',
   'error.git.invalidSha': '잘못된 커밋 id입니다',

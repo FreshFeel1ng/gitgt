@@ -838,6 +838,10 @@ fn oid(root: &str, full: &str) -> AppResult<String> {
     Ok(value.trim().to_owned())
 }
 fn remote_ref(root: &str, full: &str) -> AppResult<(String, String, String)> {
+    let (remote, branch) = remote_branch(root, full)?;
+    Ok((remote, format!("refs/heads/{branch}"), oid(root, full)?))
+}
+pub(super) fn remote_branch<'a>(root: &str, full: &'a str) -> AppResult<(String, &'a str)> {
     let name = full
         .strip_prefix("refs/remotes/")
         .ok_or_else(|| AppError::c("git.noUpstream"))?;
@@ -853,11 +857,7 @@ fn remote_ref(root: &str, full: &str) -> AppResult<(String, String, String)> {
     for remote in remotes {
         if let Some(branch) = name.strip_prefix(&format!("{remote}/")) {
             validate_name(root, branch)?;
-            return Ok((
-                remote.to_owned(),
-                format!("refs/heads/{branch}"),
-                oid(root, full)?,
-            ));
+            return Ok((remote.to_owned(), branch));
         }
     }
     Err(AppError::c("git.unknownRemote"))

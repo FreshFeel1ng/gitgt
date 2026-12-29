@@ -315,6 +315,10 @@ export const es: Record<string, string> = {
   'error.git.notTracked': 'No se puede restaurar {path}: el archivo ya no está en el índice.',
   'error.git.noCommitToUndo': 'La rama actual no tiene ningún commit que deshacer',
   'error.git.noCommitToReset': 'La rama actual no tiene ningún commit al que restablecer',
+  'error.git.undoParentUnavailable':
+    'No se puede leer el commit padre. Si el clon es superficial, obtén más historial primero.',
+  'error.git.indexPathCollision':
+    'El cambio entre archivo y carpeta también afecta a «{path}». Selecciona esa ruta y vuelve a intentarlo.',
   'error.git.detachedUndo': 'HEAD está separado; no se puede deshacer el único commit',
   'error.git.noRemote': 'Este repositorio no tiene remoto configurado',
   'error.git.invalidSha': 'Id de commit no válido',

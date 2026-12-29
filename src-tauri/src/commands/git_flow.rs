@@ -368,7 +368,7 @@ pub(super) fn finish(
     )?;
     for target in targets {
         if !merged(root, &pending.sha, target)? {
-            run(root, &["checkout", target])?;
+            run(root, &super::git::switch_branch_args(target))?;
             run_commit_operation(
                 root,
                 &[
@@ -401,7 +401,10 @@ pub(super) fn finish(
             )?,
         }
     }
-    run(root, &["checkout", &pending.config.development])?;
+    run(
+        root,
+        &super::git::switch_branch_args(&pending.config.development),
+    )?;
     if pending.delete_branch {
         if tip(root, &pending.branch)? != pending.sha {
             return Err(AppError::c("git.flowSourceChanged"));

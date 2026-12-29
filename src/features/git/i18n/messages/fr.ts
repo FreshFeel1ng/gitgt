@@ -322,6 +322,10 @@ export const fr: Record<string, string> = {
     'Impossible de restaurer {path} : le fichier ne figure plus dans l’index.',
   'error.git.noCommitToUndo': 'La branche actuelle n’a aucun commit à annuler',
   'error.git.noCommitToReset': 'La branche actuelle n’a aucun commit vers lequel réinitialiser',
+  'error.git.undoParentUnavailable':
+    'Commit parent inaccessible. Pour un clone superficiel, récupérez d’abord plus d’historique.',
+  'error.git.indexPathCollision':
+    'Le remplacement entre fichier et dossier affecte aussi « {path} ». Sélectionnez ce chemin et réessayez.',
   'error.git.detachedUndo': 'HEAD est détachée ; le seul commit ne peut pas être annulé',
   'error.git.noRemote': 'Aucun dépôt distant n’est configuré',
   'error.git.invalidSha': 'Identifiant de commit invalide',

@@ -1669,28 +1669,114 @@ pub fn git_stage(state: State<'_, AppState>, root: String, paths: Vec<String>) -
     stage_paths(&root_path, &paths)
 }
 
-pub(super) fn stage_paths(root_path: &Path, paths: &[String]) -> AppResult<()> {
-    let root_str = root_path.to_string_lossy().to_string();
+#[derive(Clone, Copy, PartialEq)]
+enum IndexAction {
+    Stage,
+    Unstage { unborn: bool },
+}
+
+// Git's index cannot hold both a file and its descendants. Inserting either
+// implicitly evicts the other, even with literal pathspecs. Refuse an implicit
+// deletion outside the selection and avoid a recursive add of a replacement tree.
+fn update_index_selection(
+    root: &Path,
+    action: IndexAction,
+    selected: std::collections::BTreeSet<&str>,
+    removals: std::collections::HashSet<&str>,
+) -> AppResult<()> {
+    let has_selected_child = |path: &str| {
+        let prefix = format!("{path}/");
+        selected
+            .range(prefix.as_str()..)
+            .next()
+            .is_some_and(|p| p.starts_with(&prefix))
+    };
+    for &path in &removals {
+        if !selected.contains(path)
+            && (has_selected_child(path)
+                || path
+                    .match_indices('/')
+                    .any(|(i, _)| selected.contains(&path[..i])))
+        {
+            return Err(AppError::p(
+                "git.indexPathCollision",
+                [("path", path.to_owned())],
+            ));
+        }
+    }
+    let mut specs = Vec::new();
+    for &rel in &selected {
+        if rel
+            .split('/')
+            .any(|segment| matches!(segment, "" | "." | ".."))
+        {
+            return Err(AppError::p("path.invalid", [("path", rel.to_owned())]));
+        }
+        let abs = crate::state::resolve_in_root(root, rel)?;
+        // An index-only deletion or restore can be below a directory which
+        // has become a regular file. Still validate the nearest real ancestor.
+        if removals.contains(rel) || action != IndexAction::Stage {
+            crate::state::assert_preview_inside(root, &abs)?;
+        } else {
+            crate::state::assert_inside(root, &abs)?;
+        }
+        let directory = action == IndexAction::Stage && abs.is_dir() && !abs.join(".git").exists();
+        if (removals.contains(rel) || directory) && has_selected_child(rel) {
+            // Adding a selected child already removes its former parent.
+            // An exclusion on the parent would hide the selected child too.
+            continue;
+        }
+        if directory || (action != IndexAction::Stage && removals.contains(rel)) {
+            specs.extend(file_pathspecs(rel));
+        } else {
+            specs.push(format!(":(literal){rel}"));
+        }
+    }
+    let mut args = match action {
+        IndexAction::Stage => vec!["--no-literal-pathspecs", "add", "-A", "--"],
+        IndexAction::Unstage { unborn: false } => {
+            vec!["--no-literal-pathspecs", "reset", "-q", "--"]
+        }
+        // Preserve Git's protection for staged-only content before the first commit.
+        IndexAction::Unstage { unborn: true } => {
+            vec!["--no-literal-pathspecs", "rm", "--cached", "-q", "--"]
+        }
+    };
+    args.extend(specs.iter().map(String::as_str));
+    let (ok, text) = mutation_text(&root.to_string_lossy(), &args)?;
+    if !ok {
+        return Err(AppError::new(text.trim().to_owned()));
+    }
+    Ok(())
+}
+
+pub(super) fn stage_paths(root: &Path, paths: &[String]) -> AppResult<()> {
     if paths.is_empty() {
         return Ok(());
     }
-    for rel in paths {
-        let abs = crate::state::resolve_in_root(root_path, rel)?;
-        crate::state::assert_inside(root_path, &abs)?;
-    }
-    let mut args: Vec<String> = vec![
-        "--literal-pathspecs".into(),
-        "add".into(),
-        "-A".into(),
-        "--".into(),
-    ];
-    args.extend(paths.iter().cloned());
-    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let (ok, text) = mutation_text(&root_str, &refs)?;
+    // Only inspect tracked deletions, without walking every untracked directory.
+    let (ok, output, error) = run_bytes(
+        &root.to_string_lossy(),
+        &[
+            "diff-files",
+            "--relative",
+            "--no-renames",
+            "--name-only",
+            "--diff-filter=D",
+            "-z",
+            "--",
+        ],
+    )?;
     if !ok {
-        return Err(AppError::new(text.trim().to_string()));
+        return Err(AppError::new(error));
     }
-    Ok(())
+    let deleted = std::str::from_utf8(&output).map_err(|_| AppError::c("git.readFailed"))?;
+    update_index_selection(
+        root,
+        IndexAction::Stage,
+        paths.iter().map(String::as_str).collect(),
+        deleted.split_terminator('\0').collect(),
+    )
 }
 
 #[tauri::command(async)]
@@ -1700,63 +1786,39 @@ pub fn git_unstage(state: State<'_, AppState>, root: String, paths: Vec<String>)
     unstage_paths(&root_path, &paths)
 }
 
-fn rename_paths(root: &Path, paths: &[String]) -> AppResult<Vec<String>> {
+pub(super) fn unstage_paths(root: &Path, paths: &[String]) -> AppResult<()> {
     if paths.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let status = read_status(root)?;
-    let mut expanded = paths.to_vec();
-    for file in status.staged {
-        if paths.contains(&file.path) {
-            if let Some(original) = file.original_path {
-                if !expanded.contains(&original) {
-                    expanded.push(original);
-                }
+    let mut selected: std::collections::BTreeSet<_> = paths.iter().map(String::as_str).collect();
+    let mut removals = std::collections::HashSet::new();
+    let mut staged = std::collections::HashSet::new();
+    for file in &status.staged {
+        staged.insert(file.path.as_str());
+        if matches!(file.status.as_str(), "A" | "R" | "C") {
+            removals.insert(file.path.as_str());
+        }
+        if selected.contains(file.path.as_str()) {
+            if let Some(original) = file.original_path.as_deref() {
+                selected.insert(original);
             }
         }
     }
-    Ok(expanded)
-}
-
-pub(super) fn unstage_paths(root_path: &Path, paths: &[String]) -> AppResult<()> {
-    let expanded = rename_paths(root_path, paths)?;
-    let paths = expanded.as_slice();
-    let root_str = root_path.to_string_lossy().to_string();
-    if paths.is_empty() {
-        return Ok(());
+    if let Some(path) = paths.iter().find(|path| !staged.contains(path.as_str())) {
+        return Err(AppError::p(
+            "git.fileActionStatusChanged",
+            [("path", path.clone())],
+        ));
     }
-    for rel in paths {
-        let abs = crate::state::resolve_in_root(root_path, rel)?;
-        crate::state::assert_inside(root_path, &abs)?;
-    }
-    let mut args: Vec<String> = vec![
-        "--literal-pathspecs".into(),
-        "restore".into(),
-        "--staged".into(),
-        "--".into(),
-    ];
-    args.extend(paths.iter().cloned());
-    let refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    let (ok, text) = mutation_text(&root_str, &refs)?;
-    if ok {
-        return Ok(());
-    }
-    // No HEAD before the first commit; fall back to removing from the index
-    let mut fallback: Vec<String> = vec![
-        "--literal-pathspecs".into(),
-        "rm".into(),
-        "--cached".into(),
-        "-r".into(),
-        "-q".into(),
-        "--".into(),
-    ];
-    fallback.extend(paths.iter().cloned());
-    let frefs: Vec<&str> = fallback.iter().map(|s| s.as_str()).collect();
-    let (ok2, text2) = mutation_text(&root_str, &frefs)?;
-    if !ok2 {
-        return Err(AppError::new(format!("{}\n{}", text.trim(), text2.trim())));
-    }
-    Ok(())
+    update_index_selection(
+        root,
+        IndexAction::Unstage {
+            unborn: status.head.is_empty(),
+        },
+        selected,
+        removals,
+    )
 }
 
 #[tauri::command(async)]
@@ -2464,40 +2526,70 @@ fn ensure_no_operation(root_str: &str) -> AppResult<()> {
     }
 }
 
-pub(super) fn undo_commit(root_path: &Path) -> AppResult<GitUndoResult> {
-    let root_str = root_path.to_string_lossy().to_string();
-    ensure_no_operation(&root_str)?;
-
-    // HEAD must exist
-    let (head_ok, _) = run_text(&root_str, &["rev-parse", "--verify", "HEAD"])?;
-    if !head_ok {
+fn undo_head(root: &str) -> AppResult<(String, Option<String>)> {
+    let (ok, head) = run_text(root, &["rev-parse", "--verify", "HEAD"])?;
+    if !ok {
         return Err(AppError::c("git.noCommitToUndo"));
     }
+    super::git_graph::valid_sha(head.trim())?;
+    Ok((head.trim().to_owned(), attached_branch(root, None)?))
+}
 
-    // Read the message first: after reset only the reflog is left
-    let (msg_ok, message) = run_text(&root_str, &["log", "-1", "--format=%B"])?;
-    let message = if msg_ok {
-        message.trim().to_string()
+fn apply_undo(root: &str, expected: (String, Option<String>)) -> AppResult<()> {
+    let (head, branch) = &expected;
+    let (parent_ok, parent) = run_text(root, &["rev-parse", "--verify", &format!("{head}^1")])?;
+    let reference;
+    let args = if parent_ok {
+        super::git_graph::valid_sha(parent.trim())?;
+        vec!["reset", "--soft", parent.trim()]
     } else {
-        String::new()
-    };
-
-    let (parent_ok, _) = run_text(&root_str, &["rev-parse", "--verify", "HEAD~1"])?;
-    let (ok, text) = if parent_ok {
-        // soft: index and worktree untouched, so the user can commit again right away
-        mutation_text(&root_str, &["reset", "--soft", "HEAD~1"])?
-    } else {
-        // The only commit: delete the branch ref back to unborn, index and worktree untouched
-        // (files stay staged). A detached HEAD has no ref to delete, so reject it explicitly.
-        let (on_branch, _) = run_text(&root_str, &["symbolic-ref", "--quiet", "HEAD"])?;
-        if !on_branch {
-            return Err(AppError::c("git.detachedUndo"));
+        // A shallow boundary also looks parentless to revision traversal. Only the
+        // original commit headers can prove it is safe to return to an unborn branch.
+        let (ok, raw) = run_text(root, &["--no-replace-objects", "cat-file", "commit", head])?;
+        let is_root = ok
+            && raw.split_once("\n\n").is_some_and(|(headers, _)| {
+                headers.starts_with("tree ")
+                    && !headers.lines().any(|line| line.starts_with("parent "))
+            });
+        if !is_root {
+            return Err(AppError::c("git.undoParentUnavailable"));
         }
-        mutation_text(&root_str, &["update-ref", "-d", "HEAD"])?
+        let name = branch
+            .as_ref()
+            .ok_or_else(|| AppError::c("git.detachedUndo"))?;
+        reference = format!("refs/heads/{name}");
+        vec!["update-ref", "-d", reference.as_str(), head.as_str()]
     };
-    if !ok {
-        return Err(AppError::new(text.trim().to_string()));
+    if undo_head(root)? != expected {
+        return Err(AppError::c("git.graphChanged"));
     }
+    let (ok, text) = mutation_text(root, &args)?;
+    if !ok {
+        return Err(AppError::new(text.trim().to_owned()));
+    }
+    Ok(())
+}
+
+pub(super) fn undo_commit(root_path: &Path) -> AppResult<GitUndoResult> {
+    let root = root_path.to_string_lossy();
+    ensure_no_operation(&root)?;
+    let expected = undo_head(&root)?;
+    let (ok, message) = run_text(
+        &root,
+        &[
+            "log",
+            "-1",
+            "--no-show-signature",
+            "--format=%B",
+            &expected.0,
+            "--",
+        ],
+    )?;
+    if !ok {
+        return Err(AppError::new(message.trim().to_owned()));
+    }
+    apply_undo(&root, expected)?;
+    let message = message.trim().to_owned();
     let status = read_status(root_path).ok();
     Ok(GitUndoResult { message, status })
 }
@@ -3657,45 +3749,52 @@ pub fn git_checkout(
     checkout_branch(&root_str, &branch, &kind)
 }
 
-fn checkout_branch(root_str: &str, branch: &str, kind: &str) -> AppResult<String> {
+pub(super) fn switch_branch_args(name: &str) -> [&str; 4] {
+    // A stale branch must never fall back to restoring a same-name file or
+    // silently creating a local branch from a matching remote.
+    ["switch", "--no-guess", "--", name]
+}
+
+fn checkout_branch(root: &str, branch: &str, kind: &str) -> AppResult<String> {
+    use super::git_ui::{branch_is_checked_out_elsewhere, full_ref, remote_branch, BranchTarget};
     let name = branch.trim();
     if name.is_empty() {
         return Err(AppError::c("git.emptyBranch"));
     }
-    // A name starting with - would be read by git as an option
-    if name.starts_with('-') {
-        return Err(AppError::c("git.invalidBranch"));
-    }
-
-    if kind == "remote" {
-        // origin/feature -> feature: switch to a local branch of the same name, else create a tracking one
-        let local = name.split_once('/').map(|(_, rest)| rest).unwrap_or(name);
+    let full = full_ref(
+        root,
+        &BranchTarget {
+            name: name.into(),
+            kind: kind.into(),
+        },
+    )?;
+    let (local, create) = if kind == "remote" {
+        let (_, local) = remote_branch(root, &full)?;
         let (exists, _) = run_text_with_timeout(
-            root_str,
-            &["rev-parse", "--verify", &format!("refs/heads/{local}")],
+            root,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{local}"),
+            ],
         )?;
-        let (ok, text) = if exists {
-            if super::git_ui::branch_is_checked_out_elsewhere(root_str, local)? {
-                return Err(AppError::c("git.branchInUse"));
-            }
-            mutation_text(root_str, &["checkout", local])?
-        } else {
-            mutation_text(root_str, &["checkout", "-t", name])?
-        };
-        if !ok {
-            return Err(AppError::new(text.trim().to_string()));
-        }
-        return Ok(text.trim().to_string());
-    }
-
-    if super::git_ui::branch_is_checked_out_elsewhere(root_str, name)? {
+        (local, !exists)
+    } else {
+        (name, false)
+    };
+    if branch_is_checked_out_elsewhere(root, local)? {
         return Err(AppError::c("git.branchInUse"));
     }
-    let (ok, text) = mutation_text(root_str, &["checkout", name])?;
+    let (ok, text) = if create {
+        mutation_text(root, &["switch", "--track", "-c", local, "--", &full])?
+    } else {
+        mutation_text(root, &switch_branch_args(local))?
+    };
     if !ok {
-        return Err(AppError::new(text.trim().to_string()));
+        return Err(AppError::new(text.trim().to_owned()));
     }
-    Ok(text.trim().to_string())
+    Ok(text.trim().to_owned())
 }
 
 /// Create a branch from the current HEAD and switch to it. Validation is left to git; errors go to
@@ -4134,6 +4233,50 @@ mod tests {
         repo.write("renamed.txt", "uncommitted\n");
         assert!(super::checkout_branch(repo.path(), "main", "local").is_err());
         assert_eq!(read_status(&repo.root).unwrap().branch, "feature");
+    }
+
+    #[test]
+    fn stale_branch_targets_never_restore_files_detach_or_guess_a_remote() {
+        let repo = TestRepo::new();
+        repo.write("topic", "committed\n");
+        repo.commit();
+        repo.git(&["tag", "topic"]);
+        repo.git(&["update-ref", "refs/remotes/origin/topic", "HEAD"]);
+        repo.write("topic", "draft\n");
+        for (name, kind) in [
+            ("topic", "local"),
+            ("gone/topic", "remote"),
+            ("main", "tag"),
+        ] {
+            assert!(super::checkout_branch(repo.path(), name, kind).is_err());
+            assert_eq!(repo.git(&["branch", "--show-current"]).trim(), "main");
+            assert_eq!(repo.read("topic"), "draft\n");
+        }
+        repo.git(&["tag", "-d", "topic"]);
+        assert!(super::checkout_branch(repo.path(), "topic", "local").is_err());
+        assert_eq!(repo.read("topic"), "draft\n");
+    }
+
+    #[test]
+    fn remote_checkout_resolves_the_longest_remote_and_reuses_the_local_branch() {
+        let repo = TestRepo::new();
+        repo.write("file", "base");
+        repo.commit();
+        repo.git(&["remote", "add", "team/tools", "."]);
+        let remote = "team/tools/feature/work";
+        repo.git(&["update-ref", &format!("refs/remotes/{remote}"), "HEAD"]);
+        for _ in 0..2 {
+            super::checkout_branch(repo.path(), remote, "remote").unwrap();
+            assert_eq!(
+                repo.git(&["branch", "--show-current"]).trim(),
+                "feature/work"
+            );
+            assert_eq!(
+                repo.git(&["config", "branch.feature/work.remote"]).trim(),
+                "team/tools"
+            );
+            super::checkout_branch(repo.path(), "main", "local").unwrap();
+        }
     }
 
     #[test]
@@ -4682,6 +4825,99 @@ mod tests {
         );
         super::unstage_paths(&repo.root, &["[ab].txt".into()]).unwrap();
         assert!(repo.git(&["diff", "--cached", "--name-only"]).is_empty());
+    }
+
+    #[test]
+    fn index_selection_never_stages_unselected_replacement_children() {
+        for name in ["item", "[ab].txt"] {
+            let repo = TestRepo::new();
+            repo.write(name, "base");
+            repo.commit();
+            let path = repo.root.join(name);
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let first = format!("{name}/chosen");
+            let second = format!("{name}/other");
+            repo.write(&first, "new");
+            repo.write(&second, "keep");
+            let staged = || repo.git(&["diff", "--cached", "--no-renames", "--name-only"]);
+            assert!(super::stage_paths(&repo.root, std::slice::from_ref(&first)).is_err());
+            assert_eq!(staged(), "");
+            super::stage_paths(&repo.root, &[name.into()]).unwrap();
+            assert_eq!(staged().trim_end(), name);
+            super::unstage_paths(&repo.root, &[name.into()]).unwrap();
+            let both = [name.into(), first.clone()];
+            super::stage_paths(&repo.root, &both).unwrap();
+            assert_eq!(staged().trim_end(), format!("{name}\n{first}"));
+            assert!(super::unstage_paths(&repo.root, &[name.into()]).is_err());
+            assert_eq!(staged().trim_end(), format!("{name}\n{first}"));
+            super::unstage_paths(&repo.root, &both).unwrap();
+            assert_eq!(staged(), "");
+            assert_eq!(repo.read(&second), "keep");
+        }
+    }
+
+    #[test]
+    fn index_selection_can_remove_children_before_inserting_a_replacement_file() {
+        let repo = TestRepo::new();
+        std::fs::create_dir(repo.root.join("item")).unwrap();
+        repo.write("item/one", "one");
+        repo.write("item/two", "two");
+        repo.commit();
+        std::fs::remove_dir_all(repo.root.join("item")).unwrap();
+        repo.write("item", "replacement");
+        let both = ["item".into(), "item/one".into()];
+        let all = ["item".into(), "item/one".into(), "item/two".into()];
+        assert!(super::stage_paths(&repo.root, &both).is_err());
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
+        super::stage_paths(&repo.root, &all).unwrap();
+        assert_eq!(repo.git(&["ls-files"]).trim(), "item");
+        assert!(super::unstage_paths(&repo.root, &["item/one".into()]).is_err());
+        super::unstage_paths(&repo.root, &both).unwrap();
+        assert_eq!(repo.git(&["ls-files"]).trim(), "item/one");
+        super::unstage_paths(&repo.root, &["item/two".into()]).unwrap();
+        assert_eq!(repo.git(&["diff", "--cached", "--name-only"]), "");
+        assert_eq!(repo.read("item"), "replacement");
+    }
+
+    #[test]
+    fn index_selection_works_before_the_first_commit_and_refuses_stale_directories() {
+        let repo = TestRepo::new();
+        std::fs::create_dir(repo.root.join("folder")).unwrap();
+        repo.write("folder/file", "first");
+        let paths = ["folder/file".into()];
+        super::stage_paths(&repo.root, &paths).unwrap();
+        repo.write("folder/file", "later");
+        assert!(super::unstage_paths(&repo.root, &["folder".into()]).is_err());
+        assert!(super::unstage_paths(&repo.root, &paths).is_err());
+        assert_eq!(repo.git(&["show", ":folder/file"]), "first");
+        super::stage_paths(&repo.root, &paths).unwrap();
+        super::unstage_paths(&repo.root, &paths).unwrap();
+        assert_eq!(repo.git(&["ls-files"]), "");
+        assert_eq!(repo.read("folder/file"), "later");
+    }
+
+    #[test]
+    fn index_selection_preserves_paused_merges_and_unrelated_conflicts() {
+        let repo = TestRepo::new();
+        repo.write("conflict", "base");
+        repo.commit();
+        repo.git(&["switch", "-c", "topic"]);
+        repo.write("conflict", "topic");
+        repo.commit();
+        repo.git(&["switch", "main"]);
+        repo.write("conflict", "main");
+        repo.commit();
+        assert!(!run_text(repo.path(), &["merge", "topic"]).unwrap().0);
+        let before = repo.git(&["ls-files", "-u"]);
+        let merge = repo.git(&["rev-parse", "MERGE_HEAD"]);
+        repo.write("separate", "draft");
+        let paths = ["separate".into()];
+        super::stage_paths(&repo.root, &paths).unwrap();
+        super::unstage_paths(&repo.root, &paths).unwrap();
+        assert_eq!(repo.git(&["rev-parse", "MERGE_HEAD"]), merge);
+        assert_eq!(repo.git(&["ls-files", "-u"]), before);
+        assert_eq!(repo.read("separate"), "draft");
     }
 
     #[test]
@@ -5296,18 +5532,111 @@ mod tests {
 
     #[test]
     fn undo_commit_returns_message_and_fresh_status() {
-        let repo = TestRepo::new();
-        repo.write("a.txt", "one\n");
-        repo.commit();
-        repo.write("a.txt", "two\n");
-        repo.commit();
+        for detached in [false, true] {
+            let repo = TestRepo::new();
+            repo.write("a.txt", "one\n");
+            repo.commit();
+            let parent = repo.git(&["rev-parse", "HEAD"]);
+            repo.write("a.txt", "two\n");
+            repo.commit_with("second");
+            let tip = repo.git(&["rev-parse", "HEAD"]);
+            if detached {
+                repo.git(&["checkout", "--detach", "HEAD"]);
+            }
+            let result = undo_commit(&repo.root).unwrap();
+            assert_eq!(result.message, "second");
+            let status = result.status.expect("post-reset status");
+            assert_eq!(status.head, parent.trim());
+            assert_eq!(status.staged.len(), 1);
+            assert_eq!(status.staged[0].path, "a.txt");
+            assert_eq!(repo.read("a.txt"), "two\n");
+            assert_eq!(repo.git(&["rev-parse", "ORIG_HEAD"]), tip);
+            assert_eq!(
+                repo.git(&["rev-parse", "refs/heads/main"]),
+                if detached { tip } else { parent }
+            );
+        }
+    }
 
+    #[test]
+    fn undo_never_deletes_a_branch_at_a_shallow_boundary() {
+        let repo = TestRepo::new();
+        repo.write("a", "one");
+        repo.commit();
+        repo.write("a", "two");
+        repo.commit();
+        let tip = repo.git(&["rev-parse", "HEAD"]);
+        repo.write(".git/shallow", &tip);
+        repo.write("a", "staged");
+        repo.git(&["add", "a"]);
+        repo.write("a", "unstaged");
+        let index = repo.git(&["ls-files", "--stage"]);
+        for detached in [false, true] {
+            if detached {
+                repo.git(&["checkout", "--detach", "HEAD"]);
+            }
+            let before = super::undo_head(repo.path()).unwrap();
+            assert_eq!(
+                undo_commit(&repo.root).err().unwrap().code,
+                "git.undoParentUnavailable"
+            );
+            assert_eq!(super::undo_head(repo.path()).unwrap(), before);
+            assert_eq!(repo.git(&["rev-parse", "refs/heads/main"]), tip);
+            assert_eq!(repo.git(&["ls-files", "--stage"]), index);
+            assert_eq!(repo.read("a"), "unstaged");
+        }
+    }
+
+    #[test]
+    fn undo_only_returns_an_attached_root_to_unborn() {
+        let repo = TestRepo::new();
+        repo.write("a", "initial");
+        repo.commit_with("first\n\nparent in the message");
+        let tip = repo.git(&["rev-parse", "HEAD"]);
+        repo.git(&["checkout", "--detach", "HEAD"]);
+        assert_eq!(
+            undo_commit(&repo.root).err().unwrap().code,
+            "git.detachedUndo"
+        );
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]), tip);
+        repo.git(&["checkout", "main"]);
+        repo.write("a", "working");
         let result = undo_commit(&repo.root).unwrap();
-        assert_eq!(result.message, "baseline");
-        let status = result.status.expect("post-reset status");
-        assert_eq!(status.staged.len(), 1);
-        assert_eq!(status.staged[0].path, "a.txt");
-        assert_eq!(repo.read("a.txt"), "two\n");
+        assert_eq!(result.message, "first\n\nparent in the message");
+        let status = result.status.unwrap();
+        assert!(status.head.is_empty());
+        assert_eq!(status.branch, "main");
+        assert_eq!(repo.git(&["show", ":a"]), "initial");
+        assert_eq!(repo.read("a"), "working");
+        assert_eq!(
+            undo_commit(&repo.root).err().unwrap().code,
+            "git.noCommitToUndo"
+        );
+    }
+
+    #[test]
+    fn undo_rejects_a_switched_branch_or_moved_tip() {
+        let repo = TestRepo::new();
+        repo.write("a", "one");
+        repo.commit();
+        let first = super::undo_head(repo.path()).unwrap();
+        repo.git(&["checkout", "-qb", "other"]);
+        assert_eq!(
+            super::apply_undo(repo.path(), first.clone())
+                .unwrap_err()
+                .code,
+            "git.graphChanged"
+        );
+        assert_eq!(repo.git(&["rev-parse", "refs/heads/main"]).trim(), first.0);
+        repo.git(&["checkout", "main"]);
+        repo.write("a", "two");
+        repo.commit();
+        let second = super::undo_head(repo.path()).unwrap();
+        assert_eq!(
+            super::apply_undo(repo.path(), first).unwrap_err().code,
+            "git.graphChanged"
+        );
+        assert_eq!(super::undo_head(repo.path()).unwrap(), second);
     }
 
     #[test]

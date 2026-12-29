@@ -286,6 +286,8 @@ export const zhCN: Record<string, string> = {
   'error.git.notTracked': '无法恢复 {path}：该文件已不在暂存区中。',
   'error.git.noCommitToUndo': '当前分支还没有提交，无法撤销',
   'error.git.noCommitToReset': '当前分支还没有可重置到的提交',
+  'error.git.undoParentUnavailable': '无法读取父提交。若是浅克隆，请先获取更早的历史。',
+  'error.git.indexPathCollision': '文件与目录互换时还需选择“{path}”。请一并选中后重试。',
   'error.git.detachedUndo': '当前处于游离 HEAD，无法撤销唯一的一次提交',
   'error.git.noRemote': '当前仓库没有配置远程仓库',
   'error.git.invalidSha': '非法的 commit id',

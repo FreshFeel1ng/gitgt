@@ -311,6 +311,10 @@ export const en: Record<string, string> = {
   'error.git.notTracked': 'Cannot restore {path}: the file is no longer in the index.',
   'error.git.noCommitToUndo': 'The current branch has no commit to undo',
   'error.git.noCommitToReset': 'The current branch has no commit to reset to',
+  'error.git.undoParentUnavailable':
+    'Cannot read the parent commit. For a shallow clone, fetch more history first.',
+  'error.git.indexPathCollision':
+    'Replacing a file with a directory or vice versa also affects “{path}”. Select it and try again.',
   'error.git.detachedUndo': 'HEAD is detached; the only commit cannot be undone',
   'error.git.noRemote': 'This repository has no remote configured',
   'error.git.invalidSha': 'Invalid commit id',
