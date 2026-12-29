@@ -1,9 +1,9 @@
 # Settings and localization
 
-Dev and production keep separate application identifiers, theme keys, settings, default backup
-filenames and AI worktree histories. A user can still explicitly import a compatible backup.
+Dev and production keep separate application identifiers, theme keys, settings, GitGT provider
+credential namespaces, default backup filenames and AI worktree histories. Users can explicitly import a compatible backup.
 The Dev web preview uses the complete Dev identifier and does not read the former short cache key.
-Repository Git configuration, refs and working files belong to Git and remain shared by clients.
+Both builds use the same external CLI logins and configuration. Repository Git configuration, refs and working files belong to Git and remain shared by clients.
 
 Update installation rechecks owner lifetime after queued status publication and native preparation.
 A closed owner cancels preparation before another timer or installer can start.
@@ -52,41 +52,67 @@ system's light/dark appearance. Explicit saved/imported choices take precedence.
 enhancer styles native values consistently and preserves change events, disabled fieldsets and keyboard
 focus. Disabled option groups are excluded from pointer, typed and keyboard choices. Disabling the trigger closes an open menu. No runtime dependency is required.
 
-For AI settings, the [AI Agent specification](ai.md) owns the defaults and feature behavior. Add a dedicated
-AI section to Settings, using the existing preference schema/default and atomic persistence boundary.
+## AI settings
 
-The collapsed task model section edits optional Agent, source, model and reasoning overrides for ten tasks. Missing overrides inherit the global selection. Project chat choices have priority for manual messages. Reset one task or all known tasks without removing future task keys. AI operations have an independent switch that defaults off.
-Agent detection updates the installed list and releases Redetect before fetching model catalogs.
-Failed scans clear stale availability while retaining saved preferences. Catalog responses from
-earlier scans cannot replace newer options or report a stale error.
+The [AI Agent specification](ai.md) covers protocol support and per-worktree behavior. Settings
+use the shared preference schema and atomic persistence. AI defaults off. Saving the enabled
+state starts local discovery. MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot))
+defaults on independently. A double-click changes the expression and triggers Refresh in the
+active workspace even with AI off.
 
-AI is off by default. After enabling AI is saved, the local Agent scan starts automatically. Repainting AI settings preserves the scroll position, focused control, expanded prompts and cached Agent rows. The independently enabled MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) switch sits immediately below AI. It controls the local companion, including Git and update feedback, gestures and idle greetings. Double-clicking MeiMei changes the expression and uses the active repository’s Refresh action, regardless of the AI switch. Agent, model and reasoning are the first selectors after enabling AI. Project and status-bar AI controls require a detected installed supported selected Agent. The enable switch has a help tooltip explaining installation and redetection. Context retention is 3 days by default, with 1, 3, 5, 7 and 15 day choices. Automatic
-commit suggestions and the status-bar AI entry use switches. Gold Rose is the default AI accent,
-with five presets and a custom solid/gradient color field under the [design rules](../DESIGN.md). Five fixed AI icon choices follow that accent.
-Prompt editing, custom provider configuration and connection testing precede the local Agent list at
-the bottom, showing only the six supported products with provider marks, version and installation status. Portable AI preferences contain user choices, prompts, colors and non-secret supplier
-metadata. API keys use OS credential storage and local CLI discovery is refreshed on the destination
-machine; project transcripts and original Agent session identifiers are local project data.
-The custom-provider disclosure contains labelled fields for the selected provider and an editable
-model-ID list. Its provider selector scrolls within two visible rows when needed, with full-name
-tooltips, a visible Add button and automatic reveal of the selected provider. Adding a provider
-creates an unsaved draft until its fields are valid and saved.
-Provider testing accepts only name, URL and credential, uses the Agent's default model when no
-model IDs are entered, and normalizes semicolon-separated model IDs with deduplication. Compatible
-Agents can be selected together for one provider while each project route still chooses one active
-Agent. Local Agent redetection is a right-aligned primary action with an in-progress state.
-Keep credentials write-only and allow explicit clearing. The provider test uses the current form’s Agent,
-model and endpoint independently of the global default test. Only an empty model selection uses
-the default. After a saved provider passes, merge model IDs from its own endpoint while the
-same form remains unchanged. A temporary catalog failure preserves the configured adapters. Both tests display muted progress,
-green success and red failure, disable competing tests while pending and retain results through a
-settings rerender.
-Group the model selector by the installed Agent's own model source and each enabled GitGT
-custom provider. The default follows the Agent's own configuration, including its existing custom
-providers. Selecting a model in an explicitly configured GitGT provider applies only that provider's
-runtime configuration, with its own credentials. Keep the selected source stable across provider
-edits; report an invalid selection and let the user repair it. The connection test uses the selected
-source and model, disables the Test button while running, and displays a spinner after its label. The project conversation independently selects an installed Agent, model source and reasoning level; the source selectors reuse the shared controls. A native configured model outside the visible Codex catalog is included in the catalog without a duplicate manual model-ID row.
+Agent, model and reasoning selectors precede a collapsed section for ten task overrides. Unset
+tasks inherit global choices. A task can override reasoning alone. Resetting one task or all
+known tasks preserves future task keys. Manual messages honor the worktree's explicit selection
+when available. AI operations and the native status-bar AI entry default off. Automatic commit
+suggestions default on. Retention defaults to 3 days, with 1, 3, 5, 7 and 15 day choices.
+Gold Rose is the default of five accent presets. A custom solid or gradient follows the
+[design rules](../DESIGN.md). Five icon choices, prompts, custom providers and a connection
+test precede the local Agent list.
+
+The list reports installation and version for the seven supported Agents. Only installed,
+supported Agents are selectable. Project and status-bar AI entries require a usable selection.
+The enable switch's tooltip explains installation and redetection. Antigravity CLI requires
+`agy acp`. An installed CLI that fails the ACP probe shows **Update required** and remains
+unavailable. Its login and models come from the local CLI. Reasoning choices follow the selected
+model and keep their original protocol IDs when labels are translated.
+
+Redetect shows progress until Agent discovery completes. The list updates immediately, without
+waiting for model catalogs. A failed scan clears stale availability and retains preferences.
+Late responses cannot replace newer options or publish obsolete errors. Repainting the section
+preserves scroll position, focus, expanded prompts and existing Agent rows.
+
+Portable AI settings include user choices, prompts, colors and non-secret provider metadata.
+API keys remain in OS credential storage. The destination discovers its own CLIs. Project
+transcripts and native session identifiers remain local.
+
+The provider selector scrolls within two rows and reveals the selected provider. Full names
+are available in tooltips and Add stays visible. New entries are drafts until validated and
+saved. The editor accepts semicolon-separated model IDs, removes duplicates and allows several
+Agents per provider. Codex, Claude Code and OpenCode can apply custom endpoints. Legacy Agent
+metadata is retained. Antigravity CLI is excluded from the provider editor and imported
+compatibility lists.
+
+Provider tests use the current form independently of global defaults. Name, URL and credentials
+suffice. The default model is used only when no model is selected. Credentials are write-only
+and can be explicitly cleared. After a saved provider passes, GitGT merges model IDs from its
+own endpoint while the form remains unchanged. A temporary catalog failure preserves existing
+models and adapters. Both test buttons show progress, disable competing tests and retain
+success or failure feedback across settings updates.
+
+Model options are grouped by native source and custom provider. The default follows the
+installed Agent's configuration, including any existing native providers. Selecting a GitGT
+provider applies its endpoint and credentials for that request. Provider edits preserve the
+selected source. Invalid selections require an explicit correction. The global test uses the
+selected source and model and shows a spinner while pending.
+
+Settings, tasks and chats resolve Codex defaults consistently. With confirmed ChatGPT login,
+a configured model in the visible catalog takes priority. If it is missing from a complete
+catalog with a unique default, GitGT displays and requests that default. Partial lists and
+custom endpoints keep the original routing. Explicit choices survive unavailable catalogs
+and show an unlisted label when absent from a returned list with entries. No model is silently
+substituted for a manual choice.
+
+## Configuration transfer and updates
 
 Configuration export contains `format`, product id, timestamp, portable preferences, groups, system-labeled Actions and Actions environment variables. Import accepts
 both that envelope and legacy plain JSON, validates known fields, defaults missing fields and preserves
@@ -252,10 +278,12 @@ navigation uses short single-line labels and full-value tooltips. Pull/Fetch cho
 operation dialogs, with confirmed project choices overriding inherited global defaults.
 
 **Fetch all remotes on refresh** (`gitgt.refreshFetchAll`) defaults to on in Git Configuration.
-A project can override the global value. Editing another project option preserves inheritance.
+A project can override the global value. Editing another option preserves inheritance. Portable Git preferences include the global switch.
 Workspace Refresh and a double-click on MeiMei first refresh local state, then fetch all branches
 from every configured remote once if enabled. The Fetch dialog’s remote selection, scheduled
-status refresh and background fetching remain independent.
+status refresh and background fetching remain independent. Repeated local reads share a
+single follow-up fetch. GitGT checks the active workspace and write state before starting.
+The native fetch path rechecks the effective setting and respects prune and tag preferences.
 
 Disable SSL certificate validation defaults on, as requested. An existing explicit Git SSL value
 remains authoritative; merely opening or saving unrelated controls does not write that default to

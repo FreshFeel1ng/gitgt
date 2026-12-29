@@ -65,6 +65,11 @@ reuse their loaded module. Palette previews do not instantiate an editor, termin
 
 Use the shared dropdown, disclosure, selection and tooltip controls for AI surfaces. The five icon choices share the active gradient and selected preview; the default double sparkle is also the settings glyph. The project AI entry stays above ordinary in-app controls, and running requests use a breathing glyph and gold outline. Shared confirmation and prompt dialogs take precedence over the AI bubble; clear conversation uses danger styling. Outside clicks dismiss the bubble while preserving its conversation and active tasks. The compact usage details distinguish active context from project token totals.
 
+Show local Agent detection results as soon as they arrive. A pending model list must leave
+redetection available. Distinguish an installed CLI that needs an update from a missing one.
+Settings, task overrides and project chat use the same model and reasoning controls. Preserve
+explicit choices across catalog refreshes. Keep the provider visible for identically named models.
+
 Custom model providers use a compact provider selector with a shared service icon and one labelled settings form, with model
 IDs in individual editable rows. Keep independent connection tests for the default AI route and
 the selected provider. Test controls align their result and button to the right; progress uses a
@@ -585,7 +590,9 @@ the existing results visible. Both modes share saved searches and keep separate 
 In code mode, choosing an entry only fills the field. Keep the `.*` toggle and place an accent-colored
 Search button immediately before the history button. Clicking Search and pressing Enter run the
 same query. Show Clear only with input and reserve space for the visible controls. The code results
-footer owns paging and cancellation. Single-click previews details in both modes.
+footer owns paging in batches of ten and cancellation. In both modes a single click shows details.
+With filters unlocked, double-clicking a result clears the query and locates the commit in normal
+history. Preserve the lock and current results when a jump would require changing locked filters.
 
 Use one read-only comparison dialog for revisions and the working tree. Keep both endpoints,
 swap and refresh together. For two revisions, the counts open each side’s exclusive commits.

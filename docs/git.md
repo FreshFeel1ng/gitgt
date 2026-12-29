@@ -8,13 +8,16 @@ defines the request scope, draft validity, result routing and fallback rules.
 
 The opt-in AI operations panel validates a bounded plan before dispatch. Confirm each index, local branch, Fetch or Stash write against a fresh repository snapshot. Stash applies by object ID and keeps the entry. Existing hooks, triggers, write serialization and refresh rules apply. A failed step stops the plan and leaves prior changes in place. Commit, Pull, Push, Merge and Rebase open existing controls. Cherry-pick locates the commit for manual action.
 
-Clicking Refresh in the workspace or double-clicking MeiMei refreshes local status and refs even
-with AI off. By default, GitGT then fetches from all remotes once using the existing prune and tag settings.
-Turn off **Fetch all remotes on refresh** in Git Configuration for local refresh only. This setting
-leaves the standalone Fetch remote selection and background Fetch policy unchanged.
-Repeated requests during the refresh share a single Fetch All. Switching projects before it starts
-skips it. If no remote is configured, the local refresh completes quietly. Standalone Fetch still
-reports the missing remote. Other Fetch errors remain visible in both paths.
+Refresh in the toolbar or menu and a double-click on MeiMei share the same action, even with AI off.
+GitGT reloads local status and refs in parallel, then fetches all branches from each configured remote
+in sequence with the existing prune and tag settings. **Fetch all remotes on refresh**
+(`gitgt.refreshFetchAll`) defaults to on. Turn it off in Git Configuration for local refresh only.
+A successful Fetch during Refresh follows the same `FETCH` Action triggers as standalone Fetch.
+Standalone Fetch and scheduled background Fetch keep their own settings.
+
+Repeated requests during the local refresh share one Fetch All. Switching projects before it starts
+skips it. Without remotes, Refresh finishes quietly and standalone Fetch reports the missing remote.
+A Fetch failure stops the remaining remotes and reports the error. Earlier updates remain in place.
 
 Branch identity uses full ref namespaces, including when a tag shadows a branch. Selected files,
 submodules and subtree paths use literal Git path semantics for edits and conflict resets.
@@ -34,17 +37,15 @@ commit locator with the existing filter lock.
 
 During input method composition, repository and branch searches, commit history and menu searches leave confirmation and navigation to the input method. A nested cleanup, branch, tag or commit dialog owns dismissal until it closes. The parent keeps its filters and selection.
 
-File context menus open a dedicated file history that follows renames and previews each commit using
-its historical path. Reads are anchored to a commit, cancellable, capped at 100 entries per page and
-three retained pages; rows and text previews are virtualized. macOS Quick Look is explicit and uses
-the system viewer, with an 8-MiB file/blob cap and one owned process. Historical files live in an
-owned temporary directory removed when the viewer closes; application/window exit closes its viewer.
+File history follows renames from a pinned revision across pages. Each page counts only changes to
+the file and previews each commit at its historical path. Reads are cancellable. The view retains
+up to three pages of 100 entries each and virtualizes rows and text previews. File history and Stash
+distinguish binary files from oversized text and allow retry after an interrupted or failed text read.
 
-Each file history page follows renames from the pinned revision and counts only changes to that
-file. A same-name directory contributes no descendant patches or image data to the file preview.
-A path below a directory replaced by a file can still be previewed after checking the nearest
-existing ancestor. File history and Stash distinguish binary files from oversized text and allow
-retry after an interrupted or failed text read.
+When a file and directory replace each other, the file preview excludes descendant patches and images.
+Historical reads below a directory replaced by a file validate the nearest existing ancestor.
+macOS Quick Look opens the system viewer on request with an 8 MiB file/blob cap and one owned process.
+Closing the viewer removes its temporary historical files. Window or application exit closes the viewer.
 
 Mark Resolved stages manually edited conflict files without replacing their contents. Every selected
 file is preflighted for actual unmerged status, safe paths and remaining conflict markers before any
@@ -284,10 +285,10 @@ branch first reveals that shared repository ref in All branches; it does not che
 mutate Git state. See the [graph filter and navigation contract](git-graph.md).
 
 The lock beside Back to top freezes the current graph filters until unlocked. The shared locator
-still resolves matching commits and skips filter expansion while locked. Out-of-range jumps retain
-the selection. Blocked actions show an unlock hint in the title bar and through MeiMei when enabled. See the [graph navigation contract](git-graph.md).
+skips filter expansion while locked. Locked code results only allow jumps within the loaded pages.
+Out-of-range jumps retain the selection. Blocked actions show an unlock hint in the title bar and through MeiMei when enabled. See the [graph navigation contract](git-graph.md).
 
-All history jumps use the same cancellable locator: first open, explicit SHA/ref jumps, scope choices,
+The same cancellable history locator handles first open, explicit SHA/ref jumps, scope choices,
 branch and sidebar navigation, and post-operation HEAD following. Filter recovery is part of that
 locator and uses one ordered candidate planner for commit and reference jumps. It starts with the
 current query, then tests only the next needed search, reference-visibility/source or history-scope
@@ -317,7 +318,7 @@ Manual trigger prompts are nonmodal and do not install backdrop or outside-click
 
 Cache eviction preserves pending writes, clears and the running state of commands still owned by this session. If JSON escaping takes the history over the 5 MiB file limit, the writer shortens older output fields and marks them as truncated. It preserves command identities, status and the newest transcript.
 
-The Git menu, project-title menu and workspace status bar open the same on-demand command-history dialog. It retains the current project's latest 99 user-initiated records, newest first. Each row summarizes the configured date/time, operation type, a concise command and one of five result states: success, failure, cancelled, aborted or other. Type and result filters stay in the title row; the unfiltered choice is labeled “All” or “全部”. Opening the dialog expands only the newest row. The default checked mode allows multiple expanded rows; a dropdown beside the title offers single-row and all-row expansion. Clicking the summary row toggles it, while the adjacent copy button copies the complete record including timestamp, command, output streams, result, duration and exit code. Expanded details use the global date format, full time on hover, and distinct command/stdout/stderr/result colors. Routine sync operations use an informational hue, ordinary local changes use the accent hue, and destructive/history-rewriting operations use danger red. Live updates follow the newest record only while the user is already reading at the top. UI refreshes and their silent status/diff/graph/reference reads are excluded, as is scheduled background fetch; explicit user operations such as Fetch remain visible. Running commands update in place; a persisted command left running by a previous application session is shown as interrupted. History changes from another project are ignored by the dialog. The shared record header and transcript renderer are also used by Git error details so time, operation, command summary, result and output keep the same hierarchy. Error details ignore backdrop and Escape dismissal and provide both a header X and footer Close button. Both the native Git menu and project-title Git submenu place command history directly above repository configuration and distinguish it with the blue accent.
+The Git menu, project-title menu and workspace status bar open the same on-demand command-history dialog. It retains the current project's latest 99 user-initiated records, newest first. Each row summarizes the configured date/time, operation type, a concise command and one of five result states: success, failure, cancelled, aborted or other. Type and result filters stay in the title row; the unfiltered choice is labeled “All” or “全部”. Opening the dialog expands only the newest row. The default checked mode allows multiple expanded rows; a dropdown beside the title offers single-row and all-row expansion. Clicking the summary row toggles it, while the adjacent copy button copies the complete record including timestamp, command, output streams, result, duration and exit code. Expanded details use the global date format, full time on hover, and distinct command/stdout/stderr/result colors. Routine sync operations use an informational hue, ordinary local changes use the accent hue, and destructive/history-rewriting operations use danger red. Live updates follow the newest record only while the user is already reading at the top. Local status, diff, graph and reference reads and scheduled background Fetch are silent. Command history includes the Fetch phase of manual Refresh alongside standalone Fetch. Running commands update in place; a persisted command left running by a previous application session is shown as interrupted. History changes from another project are ignored by the dialog. The shared record header and transcript renderer are also used by Git error details so time, operation, command summary, result and output keep the same hierarchy. Error details ignore backdrop and Escape dismissal and provide both a header X and footer Close button. Both the native Git menu and project-title Git submenu place command history directly above repository configuration and distinguish it with the blue accent.
 
 Deleting one or more selected local tags records the validated Git transaction once under Tag, including a failed attempt. Cancelling the dialog or rejecting a stale selection before launch creates no record. The transaction input is not logged. Background ref maintenance remains silent.
 
@@ -352,35 +353,44 @@ local or remote branch without confirmation, and Right locates that row in histo
 branches remains at the branch-list level. Mutations keep native validation,
 confirmation and actual-status refresh.
 
-Sidebar/parent/commit jump actions preserve branch, order, remote/tag choice and search. They widen
-scope/remote/tag/source/search only when an unfiltered all-source lookup proves the excluded target
-is reachable; genuinely missing targets keep the filters. Legacy branch-list IDs remain abbreviated for compatibility; branch-tip navigation resolves the full
-commit ID through a cancellable validated local-ref read. A cancellable native streaming locator uses that exact
-query and order to load the target page without retaining older pages. Remaining filter exclusions
-are removed only after an all-source lookup proves the requested target exists. No navigation checks out a branch.
-Normal history search includes a one-click clear action and a common-search menu with search/add/edit/delete.
-Saved searches are separate from commit messages and bounded to 20 unique, single-line entries of
-512 UTF-8 bytes each; typing does not continually write search history.
+Sidebar, parent and commit jumps use the [shared locator](#history-and-data-lifetime).
+Legacy branch-list IDs remain abbreviated. A branch-tip jump resolves the full commit ID from
+the exact local ref through a cancellable read. Navigation leaves the checked-out branch unchanged.
 
-In both history search modes, the leading icon shows progress while previous results stay visible.
-In code mode, picking a saved or recent search fills the field without running it. Press Enter or
-click Search to the left of the history button to find commits where the number of occurrences
-of a literal changes in a file (`git log -S`). Toggle `.*` to match added or deleted lines with a
-Git regular expression (`-G`). Searching follows the active branch and remote scope and returns
-the newest matches first. The two modes share saved searches.
-The current view keeps its last five code queries in memory, separate from normal search history.
-Use the results footer to page or cancel. Escape in the input also stops an active read.
+### History search
+
+Normal search matches commit metadata, messages and ref names case-insensitively after a 250 ms
+typing pause. Clear the normal search to locate HEAD. Both modes show progress in the leading icon
+and keep the previous rows visible while a replacement loads. Use the common-search menu to find,
+add, edit or delete up to 20 unique, single-line saved searches of 512 UTF-8 bytes each. Each mode
+keeps five recent queries. Normal search ignores case when removing duplicates. Recent code queries
+stay in memory for the life of this view.
+
+In code mode, typing or picking a query only fills the field. Press Enter or click the accent-colored
+**Search code** button beside search history to run a nonblank query of up to 512 UTF-8 bytes. Literal search keeps
+case and whitespace and matches changes in occurrence count per file (`git log -S`). Toggle `.*`
+to match added or removed lines with a Git regular expression (`-G`). Both follow the selected
+branch and source filters. The results use Git date order, newest first, with a separate footer
+for manual paging in groups of 10. Cancel or press Escape in the input to stop a read and keep
+loaded pages. Editing the query or pattern mode pauses paging until it matches the displayed results.
+Clearing the code field releases the results and keeps code mode selected.
 
 ### Read-only comparisons
 
-Select any two commits with Command or Ctrl and choose Compare selected commits from the context menu.
-This works with AI off and leaves AI multi-selection available when enabled. Commit, branch, tag and
-working-tree comparisons share a separate dialog. Change either endpoint, swap sides or refresh to
-read the pair again. For two revisions, click either count to inspect the commits unique to that side.
-The file list compares the endpoint contents directly and shows up to 100 paths per page. Review
-unified or split text and supported images. Renames appear as a deletion and an addition. Working-tree
-comparisons list untracked, nonignored paths separately and count added or removed lines only for
-tracked files. Comparing leaves refs, working files and staging unchanged.
+Select two commits with Command or Ctrl and choose **Compare selected commits** from the context menu.
+This works with AI off and preserves AI multi-selection when enabled. A single commit or branch
+offers **Compare with working tree**. Other branches also offer **Compare with current revision**
+when HEAD exists.
+
+The shared dialog accepts commits, local branches, remote-tracking branches and local tags. Either
+side can be the current working tree. Changing an endpoint, swapping sides or refreshing resolves
+the pair again. For two revisions, click either count to inspect commits unique to that side.
+
+The file list compares the endpoints directly, up to 100 paths per page. Review unified or split
+text and supported images. Renames appear as a deletion and an addition. Working-tree previews read
+the live file, including the combined effect of staged and unstaged edits. Nonignored untracked paths
+appear separately. An untracked replacement appears once and contributes no tracked deletion to
+the line totals. Comparing leaves refs, working files and staging unchanged.
 
 “Remote” uses a repository glyph and the existing validated native remote-opening action.
 Git hosting services are not guessed from a generic external-link icon or fetched artwork.
@@ -435,7 +445,7 @@ use the restored branch/upstream, first-push remote selection and the existing l
 
 Sidebar local branches locate their tip on one click and check out directly on double-click or
 context-menu Checkout. Other branch entries retain one confirmation; Git still blocks unsafe switches. Cherry-pick's options dialog is its
-execution boundary; no second prompt follows OK. Ordinary history navigation keeps filters unless a full lookup proves they exclude a reachable target.
+execution boundary; no second prompt follows OK.
 Successful checkout follows actual HEAD and removes only filters blocking that target. Ref labels occupy their visible width after truncation, remote refs use brighter neutral
 borders/text, HEAD has a stronger badge and the effective identity's author email highlights names.
 SHA, commit subject/body and repository paths support double-click copying; paths remain selectable.
@@ -495,9 +505,9 @@ Changing remotes refreshes each row's upstream default.
 Submodule and subtree lists load only when expanded; registration paths, refs, clean state and heads
 are validated. Submodule init/update/sync/removal and subtree add/configure/pull/push/split/removal use
 the installed Git. Git subtree availability is checked; no tool or hook is installed automatically.
-Existing subtree trailers are discovered within a bounded 200-commit scan; older prefixes can be
-registered explicitly through configuration. Subtree removal stages tracked deletion and clears only
-its corresponding GitGT registration. Remote writes happen only from an explicit user operation.
+Subtree discovery checks up to 200 matching commits for `git-subtree-dir` trailers and includes
+only directories present in this worktree. Older prefixes can be registered explicitly. Subtree
+removal stages tracked deletion and clears only its corresponding GitGT registration. Remote writes happen only from an explicit user operation.
 
 Image previews compare HEAD/index/worktree or commit/parent versions for PNG/JPEG/GIF/WebP/BMP/SVG.
 Each side defaults to 2 MiB and caps at 8 MiB; raster dimensions are checked before encoding, and SVG
@@ -533,9 +543,21 @@ Closing it cancels a pending read. A change to either tip or the upstream mappin
 further pages. Retry starts a fresh preview. Selecting a commit uses the shared history locator
 and respects locked filters.
 
-The active visible/focused project refreshes branch tracking at its configured interval,
-at least every three minutes when status
-refresh is disabled; switching projects or branches refreshes immediately. With background fetch enabled, foreground activity and the active schedule fetch no more often than every 15 minutes so tracking counts can reflect server changes. This optional fetch is quiet: it does not mark the whole workspace busy or disable controls while waiting on the remote. Explicit toolbar Fetch keeps progress active through the required ref refresh, but skips a working-tree status read because Fetch does not change files; its history refresh starts only after fresh refs are available. Pull refreshes status and refs in parallel; the toolbar Pull dialog, graph quick action and sidebar branch action share the same post-Pull path. After success it explicitly locates the refreshed HEAD once both snapshots settle, including when status already changed during the operation or an older read was in flight. Forced status/reference reads drain a late-arriving refresh request before returning. The followed HEAD lands immediately below the sticky graph header without a smooth-scroll transition. History defaults to all refs,
+The active, visible and focused project refreshes branch tracking at the configured interval.
+With automatic status refresh off, branch checks use the longer of three minutes and the configured
+interval. Switching projects or branches refreshes immediately. When background Fetch is enabled,
+foreground activity and the active schedule can fetch at most once per project every 15 minutes.
+Controls stay available while background Fetch waits for the remote. Explicit Fetch keeps progress
+active through the ref refresh, skips the working-tree status read and reloads history after fresh
+refs arrive.
+
+The toolbar Pull dialog, graph quick action and sidebar branch action refresh status and refs in
+parallel. After a successful Pull, GitGT locates the refreshed HEAD once both snapshots settle,
+including when status changed during the operation or an older read was in flight. Forced status
+and reference reads drain a late-arriving request before returning. HEAD lands immediately below
+the sticky graph header without smooth scrolling.
+
+History defaults to all refs,
 remotes and tags. A project or worktree without a user-saved date order opens newest-first and locates the active tip (current HEAD
 in All/Current scope); a user-selected per-repository order is preserved. Filter and independent staging/change list-tree choices persist as bounded per-repository
 scalars; ordinary jumps widen scope only for an excluded reachable target, while checkout follows the actual new HEAD. Current local HEAD uses a solid accent badge without
@@ -708,7 +730,7 @@ pull, push, commit, reset, cherry-pick, revert, checkout, merge/rebase and other
 without a command-name allowlist. After a successful HEAD-changing mutation, the shared locator reads
 the refreshed HEAD after status and refs settle, then positions the graph on that SHA. If the current
 branch/search/filter hides it, the shared candidate planner probes the smallest relaxation and changes the controls only
-after a complete lookup proves the target exists. It commits the new page before scrolling, for both
+after the candidate query returns that exact SHA. It commits the new page before scrolling, for both
 date orders; it does not use smooth scrolling when following a moved HEAD. A repository opening without
 a saved graph anchor locates and selects its active tip in either date order, rather than defaulting to
 the oldest commit page in oldest-first mode. A detached HEAD only
@@ -834,11 +856,12 @@ Branch/commit navigation first locates within the active filters. Probe the smal
 
 Current branch/HEAD badges lead local branches, then remote HEAD and other remote branches, then local/source tags. Names use adaptive middle ellipsis inside the existing column; short local names are protected and every full name is available on hover. First compress names to keep every branch visible. Only when even the smallest legal labels cannot fit may the lower-priority branches enter a separate branch +N counter; retain the leading HEAD/current badge. Tags have their own neutral +N counter, while branch overflow uses the branch lane hue. Hover and click expose only that counter's complete omitted names. References never expand the column or add an internal horizontal scroll strip.
 
-Cherry-pick closes its option dialog immediately after execution is requested; repository mutation and refresh continue, and errors/conflicts use the shared error surface. Conflict previews compare HEAD with the current working file using normal unified hunks, displaying both sides inside conflict markers instead of unsupported combined hunks. Partial staging remains unavailable until conflicts are resolved.
+Cherry-pick closes its option dialog immediately after execution is requested; repository mutation and refresh continue, and errors/conflicts use the shared error surface. Partial staging remains unavailable until conflicts are resolved.
 
 Native Git menus apply enablement recursively through submenus. Continue/skip/abort and batch conflict resolution reflect the current repository operation/conflict state. The conflict submenu offers incoming/current/both for all conflicted files, using serialized native resolutions and a fresh status read; rebase side semantics retain their warning.
 
-Conflict previews read the full working text on demand with their own limit of 1 MiB and 8,000 lines (512 KiB and 4,000 lines in light mode). This is separate from the ordinary diff settings because a conflict preview needs both sides and unchanged context. Oversized or unsafe input shows the existing preview warning in red. Each block supports current/incoming/both choices with a full-file fingerprint and block ID. Writes reject stale previews, preserve CRLF/diff3 context and prior choices, and remain unmerged until the final marker block is resolved. File-wide and menu-wide actions resolve only remaining text markers; binary/deletion conflicts retain their explicit whole-file handling. The final text resolution stages the file after rechecking native status.
+The selected working file supplies conflict markers and both sides. A unified HEAD-to-worktree
+patch supplies change highlighting outside the blocks. Conflict previews read the full working text on demand with their own limit of 1 MiB and 8,000 lines (512 KiB and 4,000 lines in light mode). This is separate from the ordinary diff settings because a conflict preview needs both sides and unchanged context. Oversized or unsafe input shows the existing preview warning in red. Each block supports current/incoming/both choices with a full-file fingerprint and block ID. Writes reject stale previews, preserve CRLF/diff3 context and prior choices, and remain unmerged until the final marker block is resolved. File-wide and menu-wide actions resolve only remaining text markers; binary/deletion conflicts retain their explicit whole-file handling. The final text resolution stages the file after rechecking native status.
 
 A text conflict opens in Conflict resolution regardless of the ordinary diff preference. The status
 has its own row above the file actions. Use current side (ours), Use incoming side (theirs) and Keep
@@ -851,8 +874,9 @@ Choices change only the selected block, keep working-file permissions and preser
 Keep both appends incoming content after current content. In rebase, the labels retain Git stage 2
 (target branch) and stage 3 (replayed commit) semantics.
 
-In Conflict resolution and Unified, the status row counts unresolved blocks in the selected text file.
-Previous and Next follow block order, then cycle through unmerged files in Git status order.
+The status row counts unresolved blocks in the selected text file. In Conflict resolution and
+Unified, Previous and Next follow block order, then cycle through unmerged files in the status
+list’s path order. Navigation pauses while the selected preview loads.
 Only files matching the current filter participate. Next enters the first block of the next file.
 Previous enters the last block of the previous file.
 If a file has no previewable block, navigation stops at its file controls. Another click moves on.
@@ -1032,7 +1056,6 @@ checkboxes keep their separate selection behavior. Double-click/context checkout
 and closes after success, except the established direct sidebar-local checkout. In normal and code
 search, clicking a result selects its details. With filters unlocked, double-click clears the input,
 returns to normal history and locates the commit by SHA. Locked filters preserve the search.
-Five distinct recent normal searches, deduplicated without regard to case, precede saved searches.
 In repository and branch result lists, Left opens the active row's context menu. For a menu opened this
 way, Left or Right dismisses the menu and returns focus to the list; Up and Down continue to navigate
 menu actions. Mouse-opened menus retain their existing arrow-key behavior.
@@ -1201,10 +1224,11 @@ filter/reference behavior are in [the standalone graph specification](git-graph.
 
 With a selected commit row focused, Command+C on macOS and Ctrl+C on Windows copy the same subject, full SHA, author with email and timestamp as Copy commit information. Multiple rows follow display order. Text selections and editable controls retain native copying.
 
-Copy commit message only starts the clipboard write during the menu click on WebViews that accept deferred
-clipboard items. It supplies the plain-text subject and body from the selected commit once the read
-finishes. A replacement copy or disposing the view cancels the pending read. Older WebViews retain
-the text-copy fallback. Read errors stay distinct from clipboard errors.
+**Copy commit message only** reads the commit whose menu was opened. GitGT reads up to 64 KiB of
+`git show -s --format=%B` output, preserving the subject and multiline body and trimming trailing
+whitespace. On WebViews that support deferred clipboard items, the menu click starts the write and
+the read supplies plain text when ready. Other WebViews use the text-copy fallback. A new history
+copy or closing the view cancels the pending read. Read and clipboard failures have distinct errors.
 
 Copying shown labels from the commit-row context menu uses only reference badges currently visible on that row, in their
 rendered priority order, separated by spaces. The commit-details pane separately reads all refs that

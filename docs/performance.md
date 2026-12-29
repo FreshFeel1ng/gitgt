@@ -112,25 +112,31 @@ state updates or layout reads are needed for footer travel.
 
 ## History graph drawing
 
-Pressing Enter, clicking Search or requesting a page starts a bounded, cancellable code search.
-Typing, picking a previous query, normal search and background refresh never start a code scan.
-Keep the displayed rows visible while a replacement loads. Pages contain up to 10 matches and the
-view keeps at most three pages. Input, pattern mode, filter or repository changes invalidate stale
-reads. Cancel and disposal release the pending job. A rare match can require scanning extensive
-history even when the result page is small. Release the five most recent code queries with the view.
+Only submitting a code query, retrying or manually changing pages starts a code scan. Typing,
+normal search and background refresh never start one. Git can inspect extensive history for a rare
+match. Skip earlier matches in the stream and stop after one lookahead match. Omit the full count,
+layout seed, patch output, external diff and text conversion. Detect exact renames only.
+
+Keep the displayed rows visible while a replacement loads. Code results have their own three-page
+budget of up to 10 matches per page, separate from the regular history pages. Input, pattern mode,
+filter or repository changes invalidate pending reads. Cancel and disposal release the pending job.
+Release the five most recent code queries with the view.
 
 Cancellation may arrive before an asynchronous Git read registers. Keep at most 128 such UUIDs
 across windows, keyed by window and request. Consume them on registration and prune expired
 entries on access after the read timeout, without a background timer.
 
-Read-only comparisons load 100 file rows per page. Changing endpoints, swapping or refreshing
-resets the cursor. Paging checks the snapshot, and the selected file alone requests its text or
-image preview. Sidebar tracking reads wait for deliberate hover or activation and use 50-row pages.
+Read-only comparisons combine paths and line counts in one `git diff --raw --numstat` traversal per
+page. Tracked output and untracked names share a 2 MiB budget. Each page returns up to 100 paths.
+Paging checks a fingerprint of the resolved endpoints and listing. Changing endpoints, swapping
+or refreshing resets the cursor. Only the selected file requests a text or image preview.
+Sidebar tracking reads wait for deliberate hover or activation and use 50-row pages.
 Closing a preview cancels its outstanding read.
 
-Merge estimates run only while an explicit Merge dialog needs them. A bounded local job checks
-the two committed tips. When a merge calculation is necessary, Git writes temporary objects to
-an isolated directory and reads existing objects from the repository. Keep only the conflict count
+Merge estimates run only while an explicit Merge dialog needs them. Local Git reads share a
+six-second budget and check the two committed tips without fetching missing objects. When a merge
+calculation is necessary, Git writes temporary objects to an isolated directory and reads existing
+objects from the repository. Keep only the conflict count
 and first 20 paths for display. Cancel obsolete reads on close, target change or app exit. Dispose
 temporary objects after the job, including failure and cancellation. On startup, collect leftovers
 from an interrupted run before windows can create new previews and remove them off the UI thread.
@@ -139,7 +145,7 @@ Deduplicate working changes by path in one ordered pass, retaining the first sta
 Build the ref-name search index only for nonempty searches. Skip the layout seed walk when even
 parentless SHA-1 entries exceed the byte budget. Still charge actual object IDs and parents.
 
-History holds at most three graph pages at a time: 600 rows in normal mode or 300 in lightweight mode. Visible layout and path generation materialize only those resident rows and their actual edges. Geometry is memoized for the resident row set and stored by source row; scroll updates flatten only the viewport range plus one boundary row at each edge, and render nodes only for virtual rows. The one working-tree-to-HEAD connector is checked separately when it crosses the viewport. After the initial O(rows + edges) geometry pass, path selection scales with visible paths rather than every path in the retained pages.
+Regular history holds up to three graph pages, totaling 600 rows in normal mode or 300 in lightweight mode. Visible layout and path generation materialize only those resident rows and their actual edges. Geometry is memoized for the resident row set and stored by source row; scroll updates flatten only the viewport range plus one boundary row at each edge, and render nodes only for virtual rows. The one working-tree-to-HEAD connector is checked separately when it crosses the viewport. After the initial O(rows + edges) geometry pass, path selection scales with visible paths rather than every path in the retained pages.
 
 When a requested middle page needs its original lane positions, native Git reads only the preceding
 SHA/parent pairs from the same query, up to 10,000 commits and one quarter of that query's output
@@ -158,8 +164,10 @@ status. This keeps parsing and layout bounded while preserving every visible edg
 SHA. A 1000-row synthetic viewport regression checks row-bucket path selection; it is not a platform
 paint-time measurement.
 
-Explicit Fetch keeps the busy state until the remote ref snapshot is refreshed. It skips the unrelated
-working-tree status read and does not start an early history load. Pull refreshes status and refs
+Manual Refresh runs local status and ref reads in parallel. Requests during those reads queue
+a final reread and share a single optional Fetch All. Both this Fetch phase and standalone Fetch
+stay busy until the remote ref snapshot is refreshed. They skip the unrelated working-tree status
+read and avoid an early history load. Pull refreshes status and refs
 concurrently. Requested history refreshes wait for those snapshots, avoiding an early graph request
 against stale refs followed by a second request against fresh refs. A changed branch snapshot already
 requests that refresh; unchanged refs use one fallback so tag-only Fetch changes remain visible.
@@ -168,8 +176,9 @@ requests that refresh; unchanged refs use one fallback so tag-only Fetch changes
 
 Error records append under the existing write lock. Rotation reads just the tail that can fit in
 the 2 MiB log, discarding a partial first record. Push target options are built on demand.
-Nested module configuration is read in one bounded command. Task output batches invalid UTF-8
-without splitting valid multibyte sequences across events.
+Submodule and subtree lists each read paths, URLs and branches in one bounded configuration
+snapshot, with up to 64 distinct paths. Task output batches invalid UTF-8 without splitting
+valid multibyte sequences across events.
 
 - Official window/updater bridges load on demand. Updates register only when configured for releases; the automatic-check preference defaults on. One webview owns update checks and the single package resource per app process; the five-minute automatic-check cooldown is shared by every window. Checks run asynchronously on each enabled launch and when the global Settings page opens, with no recurring polling timer. Update state refreshes the footer and About page without rebuilding the active repository view or settings form.
 - Update checks have a 15-second deadline; explicit downloads override it with five minutes. Download
@@ -376,7 +385,7 @@ current HEAD when its branch, SHA or upstream ahead/behind counts change; it doe
 hard-coded operation list. The store retains per-root status and one follow target, with obsolete reads
 cancelled as usual.
 
-The history footer's bottom action runs a count-only pass for the active scope, sort and search, then
+The regular history footer's bottom action runs a count-only pass for the active scope, sort and search, then
 reads only the final page under that ref snapshot and sets the viewport to its scrollable end. It does
 not fetch or retain intervening pages. Counting still scans the matching history, so read time scales
 with the number of matching revisions while retained graph data stays within the single-page budget.
@@ -387,7 +396,7 @@ Tab/group drop placement loads on the explicit drop action; native drag ghosts a
 
 Explicit history jumps use native smooth scrolling with no JavaScript frame loop. Virtualization updates at row boundaries while retaining the actual pixel remainder in compact navigation state. Programmatic scroll does not request more pages; wheel/pointer/touch/keyboard interaction restores ordinary paging. Native reduced-motion detection is read only on the explicit action, with no new preference/visibility listener. Page restoration remains instant and nonresident location reads only its destination page. History paging applies the row offset after the new page is mounted. History and status file lists use the same pixel height for rendered rows and virtual offsets, and reconcile the actual scroll position before paint on restoration or size changes.
 
-At the loaded page's bottom, a downward wheel action can request the next page even when the viewport is already clamped. A synchronous in-flight guard serializes append reads, including multiple scroll events before React renders the loading state; cancelled generations cannot clear the newer read's guard.
+In regular history, a downward wheel action at the bottom of the loaded page can request the next page even when the viewport is already clamped. A synchronous in-flight guard serializes append reads, including multiple scroll events before React renders the loading state; cancelled generations cannot clear the newer read's guard.
 
 Interactive reference hover content reuses the single delegated tooltip layer, with one delayed-close timer only while leaving it. No row listener, polling or background view is introduced. Long content scrolls within the viewport-bound popup; explicit dismissal/disposal removes the node and all pending timers.
 

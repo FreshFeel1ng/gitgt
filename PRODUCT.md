@@ -10,6 +10,16 @@ The default window opens a welcome page with the product version and recent repo
 
 Worktrees are real Git worktrees. Closing a tab only releases its view. Worktrees can be reopened from the original repository, assigned to another group, and deleted with confirmation. Conflict actions use Git's actual status, and ours/theirs wording explains the active operation's sides.
 
+The sidebar previews outgoing and incoming commits from local refs. Refresh fetches all remotes by
+default after reloading local state. Git settings can limit it to the local refresh. History supports
+text and code search, commit details and read-only comparisons with other revisions or the working
+tree. Merge estimates run in the background. Conflict navigation follows the filtered file list.
+
+[Local AI Agents](docs/ai.md) are optional. A user-installed CLI supplies its own account and
+available models. Users can override the model by task and keep separate conversations in parallel
+worktrees. AI operations require separate opt-in and confirmation of each write. Commits and pushes
+remain user actions. MeiMei can show progress and refresh a project with AI disabled.
+
 ## Product principles
 
 Use the operating system WebView and local/system fonts. Start with the welcome shell; load the Git rendering island on demand. Retain only bounded metadata for inactive tabs, cancel abandoned reads, discard hidden graph/diff content, serialize native writes and avoid idle polling. Theme/language/settings belong to the shell, Git belongs to a feature boundary, and website assets stay outside the desktop bundle.

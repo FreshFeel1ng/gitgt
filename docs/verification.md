@@ -22,6 +22,19 @@ permission denial, streaming and usage. UI tests covered detection, unsupported 
 connection-test routing, project settings and restored routes after CLI removal or downgrade.
 Signed-in Antigravity inference remains unverified.
 
+## Documentation and website after v0.1.20
+
+In an isolated checkout of `766cf7b` with the documentation and catalog updates, the local
+source gate passed on Apple Silicon. It ran 899 frontend tests, 58 script tests and 362 native
+tests. Six opt-in native tests were excluded. The website used 48,842 of 49,152 gzip bytes
+for JavaScript and CSS. Both READMEs and the updated guides passed local link and image checks.
+
+Headless Chrome loaded the built site at 390 and 1,440 pixels with both unreleased summaries
+in a local download fixture. All eight locales showed the Agent and Git descriptions, two
+installer links, six FAQs and the expected release-note language. The four summary headings
+and all 26 entries appeared in each locale. Theme switching worked at both widths without
+horizontal overflow. The fixture did not publish an update or exercise a live deployment.
+
 ## Whole-project regression and application isolation
 
 The working tree based on `ebed6db` passed `pnpm verify:local` on Apple Silicon, including

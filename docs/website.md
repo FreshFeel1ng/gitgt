@@ -11,7 +11,11 @@ download snapshots retain both note variants. Selecting a website language does 
 
 The GitGT website lives in `site/` and uses the existing Vite/TypeScript toolchain. It has no native bridge or desktop runtime dependency. `pnpm site:dev` serves port 1432; `pnpm site:build` produces `site-dist/`. Desktop and website caches and outputs are separate.
 
-The page introduces repository tabs/groups, Git file status/history, worktrees and the opt-in local AI Agent workflows, then provides platform downloads, real release notes and FAQ. The AI introduction covers local Agents, separate worktree chats and MeiMei’s independent Git and update feedback ([Powered by AoraBot](https://github.com/sam70361/aora-bot)). Each feature change updates the eight website catalogs alongside both READMEs and the owning documents. Release preflight checks these descriptions against the shipped behavior. Appearance and language start from the visitor's system; explicit choices persist. The shared select control preserves keyboard choice, Escape and focus.
+The page introduces repository tabs, groups, history, worktrees and optional local Agents, followed
+by downloads, release notes and FAQs. Each feature change updates all eight website catalogs,
+both READMEs and the owning documents. Compare their defaults and limitations with the implementation
+during release preflight. Language and theme follow the system until the visitor chooses otherwise.
+The shared selector supports keyboard selection, Escape and focus restoration.
 
 The footer places a localized related-project link immediately after the license text, followed by AoraBot. The AI introduction and footer open the repository from `app.config.json.aoraRepository` in a new tab with `noopener noreferrer`.
 `site/site.config.json.relatedProject` owns its label and URL; it opens in a separate tab with no
@@ -70,16 +74,23 @@ product fields and the small HTML escaping helper, excluding native settings/upd
 
 The hero introduces elegant repository organization and the GitGT · Git Turbo slogan. Website and desktop update notes share a bounded Markdown presentation subset (headings, lists with wrapped continuation, emphasis, code and HTTP(S) links). Internal language markers are hidden; external HTML and images cannot execute or load.
 
-Each locale describes the sidebar ↑ and ↓ previews, read-only comparisons, literal and regex code
-search, merge estimates, per-file unresolved block counts and navigation across conflicted files.
+The eleven feature groups and six FAQs cover the same workflows in every language.
 
-Product content includes eleven feature groups and six FAQs, explicitly explaining system Git and
-optional Git LFS requirements, on-demand architecture, icons, updates, preference transfer and
-window management. The same eight locale catalogs describe the optional macOS menu bar, hunk and
-line staging, changed-line Blame, the aligned graph and invocation-scoped Git hook recovery.
-The website's public download metadata always comes from a real published release or an explicit
-local acceptance build. README.md and README.en.md are product introductions with one light and one dark
-capture each; setup, build, Vercel and release instructions belong in docs/development.md.
+- Keep Refresh with repository controls. Refresh and double-clicking MeiMei fetch all remotes by
+  default, independently of AI. The switch lives in Git settings.
+- Describe sidebar ↑ and ↓ previews, literal and regex code search in cancellable batches of ten,
+  read-only comparisons, background merge estimates and navigation across conflicted files.
+- Cover hunk and line staging, filtered selections, changed-line Blame, file renames, graph density,
+  copying commit information and the different hook defaults for new commits and rewrites.
+- Describe task-specific Agent choices, Antigravity CLI’s `agy acp` requirement, the CLI and account
+  behind the Codex catalog, and confirmation for assistant writes. The storage FAQ distinguishes
+  Dev and production and gives the default three-day history per worktree.
+- Keep system Git requirements, optional Git LFS, macOS menu bar access, appearance, reduced motion,
+  preference transfer and updates consistent with the desktop app.
+
+Both READMEs show light history, light commit suggestions and dark AI review from the demo gallery.
+They link to the [development guide](development.md), [release process](releases.md) and this deployment guide.
+Only published releases or explicit local acceptance builds supply download metadata.
 
 Website visits first read `/api/github-release`, which fetches the current published `downloads.json`
 through GitHub's public release-asset URL without an API token. This avoids anonymous REST API quota

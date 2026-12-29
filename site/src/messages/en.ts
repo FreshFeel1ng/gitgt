@@ -1,16 +1,16 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Connect Antigravity CLI. Codex models and defaults depend on your CLI and account. Choose models per task. Worktree chats last 3 days by default. The optional assistant confirms writes. Tab accepts drafts prioritizing staged changes. Review risks, compare branches and resolve conflicts. Chat and borders respect reduced motion. Refresh or double-click MeiMei to fetch all remotes by default. Disable in Git settings.',
+    'Choose a local Agent per task, including Antigravity CLI (agy acp). Codex models and defaults depend on your CLI and account. Drafts prioritize staged changes. Press Tab to accept. Review risks, compare branches, resolve conflicts and draft Actions scripts. You approve each write.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
-    'System WebView and Git, on-demand views, frame-batched resizing, virtual lists and bounded, cancellable reads. Idle projects release data while writes finish. Images skip text diffs.',
+    'System WebView and Git, on-demand views and virtual lists. Images skip text diffs. Code search loads 10 results at a time. Cancel anytime. Inactive projects release data while writes finish.',
   冲突处理: 'Resolve with context',
   冲突处理说明:
-    'Preview likely merge conflicts. See counts per file, jump across files and keep current, incoming or both. Rewrites skip hooks once. New commits run them by default. Retry blocked commits.',
+    'Preview merge conflicts in the background. See counts per file, jump across files and keep either side or both. Rewrites skip hooks once. New commits run them by default and can be retried.',
   个性外观: 'Make it yours',
   个性外观说明:
-    'Choose from 21 local palettes, light and dark themes, separate UI and diff fonts and eight languages.',
+    '21 palettes, light and dark themes, eight languages and separate UI and diff fonts. Chat and borders respect reduced motion.',
   软件用途: 'What is GitGT for?',
   软件用途说明:
     'Compare commits, branches, tags and the working tree in a read-only view. Push renamed branches under their new names.',
@@ -18,7 +18,7 @@ export const catalog = {
   需要安装Git说明: 'Yes. Your system Git is enough. Git LFS is optional.',
   文件类型图标: 'Recognize file types',
   文件类型图标说明:
-    'Distinct icons for source, configuration, documents, images and archives, with a clear fallback for unknown files.',
+    'Icons for code, settings, documents, images and archives, plus a default for other files.',
   自动更新: 'Automatic updates',
   自动更新说明:
     'Automatically check for releases, download and verify signatures, then install and restart in one step.',
@@ -27,7 +27,7 @@ export const catalog = {
     'Transfer app/Git preferences, name/email, common text and groups. Same-system scripts can be imported; projects, paths, credentials and keys stay local.',
   自由窗口: 'Your choice of windows',
   自由窗口说明:
-    'Manage projects in one window or separate windows. On macOS, the optional menu bar icon opens projects, terminals and folders directly.',
+    'Open projects or groups in separate windows. The macOS menu bar opens projects, terminals and folders.',
   导航: 'Navigation',
   查看仓库: 'View source on GitHub',
   仓库收藏数: 'GitHub Stars: {count}',
@@ -44,7 +44,7 @@ export const catalog = {
     'Updates are checked at launch and downloaded automatically by default. You can also check in Settings → About; review the release notes and confirm before installation and restart.',
   配置数据保存在哪里: 'Where are my settings stored?',
   本地配置说明:
-    'Settings stay on this device. Update checks and URL imports run when requested or enabled in your settings.',
+    'Dev and production save settings and chats separately on this device. Each worktree keeps completed exchanges for 3 days by default.',
   下载: 'Download',
   语言: 'Language',
   开源许可: 'Open source under MIT',
@@ -91,13 +91,13 @@ export const catalog = {
   未配置仓库: 'Configure a repository to load its latest release.',
   仓库与分组: 'Repositories and groups',
   仓库分组说明:
-    'Two rows of tabs keep projects organized. Reorder, move between groups or open a separate window.',
+    'Drag tabs across two rows to organize projects and groups. Refresh or double-click MeiMei to fetch all remotes by default. Turn this off in Git settings.',
   暂存与历史: 'Changes and history',
   暂存历史说明:
     'Hover over ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or Search. Double-click a result to locate it. Stage hunks or lines in unified or split diffs. Bulk actions respect section filters. Blame highlights changes. Follow renames across pages, copy commit details and lock filters. Graph lanes align parents at three densities.',
   并行工作区: 'Parallel worktrees',
   并行工作区说明:
-    'Keep parallel worktrees and reopen closed tabs. Optional Git-flow and installed Git LFS tools load only when opened.',
+    'Close tabs without losing worktrees. Git-flow and separately installed Git LFS are optional.',
   提交历史: 'Commit history',
   暂存与提交: 'Staging and commits',
 }

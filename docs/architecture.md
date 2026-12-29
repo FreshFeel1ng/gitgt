@@ -44,6 +44,12 @@ AI requests use canonical worktree identity, versioned snapshots and task owners
 authentication, model providers and execution protocols remain with each adapter. All existing Git
 IPC, resource budgets and native write/confirmation policies continue to govern the integration.
 
+Settings, per-task overrides and project chat resolve an Agent and model source through the same
+selection rules. Discovery and execution use the same local CLI. Capability detection and model
+loading complete independently. Each build keeps its own preferences, provider credentials and
+worktree histories. Native CLI sign-in stays under the installed tool’s control. See the
+[settings boundaries](settings.md) and [Agent routing rules](ai.md).
+
 Native HTTPS clients share the process-wide ring TLS crypto provider initialized before Tauri starts. This covers provider metadata and configuration import even when update checking is disabled.
 
 Git actions refresh affected status/references after completion. A tab stores compact identity/view preferences; hidden views do not retain full diffs; at most two recent graph pages share the bounded, short presentation handoff described in performance.md. Window disposal cancels feature reads and releases resources. Multiple worktree tabs represent separate working directories even when they share Git objects.

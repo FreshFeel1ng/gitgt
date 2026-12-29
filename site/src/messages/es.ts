@@ -2,16 +2,16 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Conecta Antigravity CLI. En Codex, modelos y valor por defecto según la CLI y tu cuenta. Modelo por tarea y chat por árbol (3 días por defecto). El asistente opcional confirma cada escritura. Tab acepta borradores que priorizan el índice. Revisa riesgos, compara ramas y resuelve conflictos. Chat y borde respetan el movimiento reducido. Actualizar o doble clic en MeiMei ejecuta Fetch en todos los remotos por defecto. Se desactiva en Git.',
+    'Elige un agente local por tarea, incluido Antigravity CLI (agy acp). En Codex, la CLI y la cuenta determinan los modelos y la opción predeterminada. Tab acepta borradores que priorizan el índice. Revisa riesgos, compara ramas, resuelve conflictos y prepara scripts de Actions. Tú autorizas cada escritura del asistente.',
   轻量设计: 'Ligero desde el diseño',
   轻量设计说明:
-    'WebView y Git del sistema, vistas bajo demanda, ajustes por fotograma, listas virtuales y lecturas limitadas y cancelables. Los proyectos inactivos liberan datos y terminan las escrituras. Las imágenes omiten el diff de texto.',
+    'WebView y Git del sistema, vistas bajo demanda y listas virtuales. Imágenes sin diff de texto. La búsqueda de código muestra 10 resultados por página y se puede cancelar. Los proyectos inactivos liberan datos y terminan de escribir.',
   冲突处理: 'Resolver con contexto',
   冲突处理说明:
-    'Anticipa conflictos de fusión. Consulta el total pendiente por archivo, pasa de uno a otro y conserva la versión actual, entrante o ambas. Los commits nuevos ejecutan hooks por defecto y admiten reintentos. Reescribir los omite una vez.',
+    'Anticipa conflictos en segundo plano. Consulta cuántos quedan por archivo, salta entre ellos y conserva una o ambas versiones. Al reescribir se omiten los hooks una vez. Los nuevos commits los ejecutan por defecto y admiten reintentos.',
   个性外观: 'A tu manera',
   个性外观说明:
-    '21 paletas locales, temas claros y oscuros, fuentes distintas para interfaz y diferencias y ocho idiomas.',
+    '21 paletas, temas claro y oscuro, ocho idiomas y fuentes de interfaz y diff independientes. Chat y bordes respetan el movimiento reducido.',
   软件用途: '¿Para qué sirve GitGT?',
   软件用途说明:
     'Compara commits, ramas, etiquetas y árbol de trabajo en modo de solo lectura. Publica ramas con su nuevo nombre.',
@@ -19,7 +19,7 @@ export const catalog: Record<Key, string> = {
   需要安装Git说明: 'Sí, basta con el Git del sistema. Git LFS es opcional.',
   文件类型图标: 'Reconoce los tipos de archivo',
   文件类型图标说明:
-    'Iconos para código, configuración, documentos, imágenes y archivos comprimidos, con uno predeterminado.',
+    'Iconos para código, configuración, documentos, imágenes y comprimidos, y uno predeterminado.',
   自动更新: 'Actualizaciones automáticas',
   自动更新说明:
     'Comprueba versiones, descarga y verifica la firma automáticamente; instala y reinicia en un solo paso.',
@@ -28,7 +28,7 @@ export const catalog: Record<Key, string> = {
     'Transfiere preferencias de app/Git, nombre/correo, textos y grupos. Scripts solo entre sistemas iguales; proyectos, rutas, credenciales y claves quedan locales.',
   自由窗口: 'Ventanas a tu medida',
   自由窗口说明:
-    'Gestiona proyectos en una ventana o en ventanas independientes. En macOS, el icono opcional de la barra de menús abre proyectos, terminales y carpetas directamente.',
+    'Abre proyectos o grupos en ventanas separadas. En macOS, abre proyectos, terminales y carpetas desde la barra de menús.',
   导航: 'Navegación',
   查看仓库: 'Ver código en GitHub',
   仓库收藏数: 'GitHub Stars: {count}',
@@ -45,7 +45,7 @@ export const catalog: Record<Key, string> = {
     'Busca actualizaciones en Ajustes → Acerca de, revisa la nueva versión y elige instalar y reiniciar. También puedes activar la búsqueda al iniciar.',
   配置数据保存在哪里: '¿Dónde se guardan mis ajustes?',
   本地配置说明:
-    'Los ajustes se guardan en este dispositivo. Las comprobaciones e importaciones por URL se ejecutan al solicitarlas o según las opciones activadas.',
+    'Ajustes y chats locales separados para desarrollo y producción. Cada árbol de trabajo conserva los intercambios completados durante 3 días por defecto.',
   下载: 'Descargar',
   语言: 'Idioma',
   开源许可: 'Código abierto con licencia MIT',
@@ -92,13 +92,13 @@ export const catalog: Record<Key, string> = {
   未配置仓库: 'Configura un repositorio para cargar su última versión.',
   仓库与分组: 'Repositorios y grupos',
   仓库分组说明:
-    'Dos filas de pestañas para ordenar proyectos, cambiar grupos o abrir otra ventana.',
+    'Arrastra pestañas entre dos filas para ordenar proyectos y grupos. Actualizar o hacer doble clic en MeiMei ejecuta Fetch en todos los remotos por defecto. Desactívalo en los ajustes de Git.',
   暂存与历史: 'Cambios e historial',
   暂存历史说明:
     'Pasa el cursor sobre ↑↓ para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o Buscar. Doble clic para ir al commit. Prepara bloques o líneas en vista unificada o paralela. Las acciones en lote respetan el filtro de la sección. Blame resalta cambios. Sigue renombres entre páginas, copia datos de commits y fija filtros. Carriles estables y tres densidades.',
   并行工作区: 'Worktrees paralelos',
   并行工作区说明:
-    'Conservar árboles de trabajo paralelos. Git-flow y Git LFS instalado por separado se cargan al abrirlos.',
+    'Cerrar pestañas conserva los árboles de trabajo. Git-flow y Git LFS, que se instala aparte, son opcionales.',
   提交历史: 'Historial de commits',
   暂存与提交: 'Preparación y commits',
 }
