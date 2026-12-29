@@ -11,6 +11,29 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## Index selection, branch safety and workspace regression
+
+On Apple Silicon, the working tree based on `766cf7b` passed `pnpm verify:local`.
+The gate included 925 tests across 134 frontend suites, script and runtime checks, eight
+languages, Rust formatting and compilation, 371 native tests and both builds. Desktop JS and
+CSS measured 49,535 bytes initially and 1,045,903 bytes total after gzip. The website used
+49,095 of 49,152 bytes. Vite reported large lazy chunks and future native config-loader
+compatibility warnings. The configured budgets were unchanged.
+
+After incorporating the documentation and website changes in `a861484`, the complete
+`pnpm verify:local` run passed again with 925 frontend, 58 script and 371 native tests.
+The website used 48,895 of 49,152 gzip bytes and the desktop sizes were unchanged.
+
+All six opt-in tests passed separately using a local GitGT clone extended with 650 synthetic
+commits (795 total), 5,223 refs, 2,021 tags, file-only remotes and an isolated GnuPG keyring.
+The run covered pagination, staging, commits, stash, tags, conflicts, worktrees, reset and rebase
+recovery, and signing. Focused tests also covered file/directory swaps in both directions,
+paused merges, shallow undo, stale branch choices, partial Fetch failure, tab close races,
+HTTP stream cancellation, late Stars responses and missing release installers.
+
+These are source and isolated repository checks. This run did not exercise native GUI sessions,
+Windows or Intel hardware, live Agent requests, real remote writes or signed upgrades.
+
 ## Antigravity CLI
 
 On Apple Silicon, a temporary copy of the official Antigravity CLI 1.6.2 passed archive

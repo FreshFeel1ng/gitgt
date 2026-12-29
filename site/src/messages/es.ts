@@ -14,7 +14,7 @@ export const catalog: Record<Key, string> = {
     '21 paletas, temas claro y oscuro, ocho idiomas y fuentes de interfaz y diff independientes. Chat y bordes respetan el movimiento reducido.',
   软件用途: '¿Para qué sirve GitGT?',
   软件用途说明:
-    'Compara commits, ramas, etiquetas y árbol de trabajo en modo de solo lectura. Publica ramas con su nuevo nombre.',
+    'Compara commits, ramas, etiquetas y árbol de trabajo en modo de lectura. Publica ramas renombradas. Si falta el padre en un clon superficial, se bloquea Deshacer.',
   需要安装Git: '¿También debo instalar Git?',
   需要安装Git说明: 'Sí, basta con el Git del sistema. Git LFS es opcional.',
   文件类型图标: 'Reconoce los tipos de archivo',
@@ -95,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Arrastra pestañas entre dos filas para ordenar proyectos y grupos. Actualizar o hacer doble clic en MeiMei ejecuta Fetch en todos los remotos por defecto. Desactívalo en los ajustes de Git.',
   暂存与历史: 'Cambios e historial',
   暂存历史说明:
-    'Pasa el cursor sobre ↑↓ para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o Buscar. Doble clic para ir al commit. Prepara bloques o líneas en vista unificada o paralela. Las acciones en lote respetan el filtro de la sección. Blame resalta cambios. Sigue renombres entre páginas, copia datos de commits y fija filtros. Carriles estables y tres densidades.',
+    'Sitúa el cursor en ↑↓ para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o Buscar. Doble clic para ubicarlos. Prepara bloques o líneas en ambas vistas. Los lotes respetan la selección filtrada incluso al sustituir archivos por carpetas. Blame marca cambios. Sigue renombres, copia detalles y fija filtros. Grafo alineado con tres densidades.',
   并行工作区: 'Worktrees paralelos',
   并行工作区说明:
     'Cerrar pestañas conserva los árboles de trabajo. Git-flow y Git LFS, que se instala aparte, son opcionales.',

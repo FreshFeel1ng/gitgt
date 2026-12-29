@@ -13,7 +13,7 @@ export const catalog = {
     '21 palettes, light and dark themes, eight languages and separate UI and diff fonts. Chat and borders respect reduced motion.',
   软件用途: 'What is GitGT for?',
   软件用途说明:
-    'Compare commits, branches, tags and the working tree in a read-only view. Push renamed branches under their new names.',
+    'Compare commits, branches, tags and working trees read-only. Push renamed branches. Undo stops at missing parents in shallow clones.',
   需要安装Git: 'Do I need to install Git?',
   需要安装Git说明: 'Yes. Your system Git is enough. Git LFS is optional.',
   文件类型图标: 'Recognize file types',
@@ -94,7 +94,7 @@ export const catalog = {
     'Drag tabs across two rows to organize projects and groups. Refresh or double-click MeiMei to fetch all remotes by default. Turn this off in Git settings.',
   暂存与历史: 'Changes and history',
   暂存历史说明:
-    'Hover over ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or Search. Double-click a result to locate it. Stage hunks or lines in unified or split diffs. Bulk actions respect section filters. Blame highlights changes. Follow renames across pages, copy commit details and lock filters. Graph lanes align parents at three densities.',
+    'Hover ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or Search. Double-click to locate. Stage hunks or lines in either diff view. Batch actions respect filtered selections, even for file–folder swaps. Blame marks changes. Follow renames across pages, copy commit details and lock filters. Aligned graph with three densities.',
   并行工作区: 'Parallel worktrees',
   并行工作区说明:
     'Close tabs without losing worktrees. Git-flow and separately installed Git LFS are optional.',

@@ -85,6 +85,17 @@ that notice.
 
 ## Staging and commits
 
+Stage and Unstage act on selected rows, including both paths of a staged rename. If a file
+becomes a directory, selecting only the deletion leaves its new children untracked. When Git
+cannot represent a file and its descendants in the same index, select the affected deletion
+alongside the new path. An incomplete selection fails before writing. Unstage resets only selected paths. Before
+the first commit, non-recursive cached removal retains Git’s protection for staged-only content.
+
+Undo last commit reads the message and first parent from the same commit and rechecks the
+branch and tip before writing. A missing parent at a shallow boundary stops the operation.
+Only a confirmed root commit on an attached branch can return to the pre-commit state. Git
+checks the old object ID when removing that branch ref. The index and working files stay intact.
+
 File status has staged and unstaged collections, list/tree layouts, selected-file diff and commit editor. Each action runs against the active repository directory. Git state is reloaded after staging, unstaging, discarding, resolving and committing; UI state does not substitute for actual index status. Amend, author override, sign-off and bypass-hook options retain the migrated native contracts. Amend automatically bypasses project hooks for its one Git invocation because it rewrites an existing commit; ordinary new commits run configured hooks unless the user explicitly selects Bypass commit hooks. When after-commit Push is enabled, the commit action adds a bold `(Push)` marker using the button's contrasting foreground color. Selecting Amend shows a warning-colored dashed border; selecting Bypass commit hooks shows a danger-colored dashed border. When both are selected, the left half of the border is warning-colored and the right half is danger-colored. Amend/bypass borders apply only to ordinary commits; the Push marker also describes the selected push after an active operation finishes.
 
 Ordinary nonempty commits do not ask for an extra confirmation. An empty or whitespace-only message keeps the Commit action enabled and requires a confirmation; only the confirmed native request passes Git's `--allow-empty-message` option. Continuing an active Git operation still requires its operation message. Existing Amend and Force push confirmations remain in effect.
@@ -542,6 +553,10 @@ The preview reads locally available refs on demand. It never fetches or checks o
 Closing it cancels a pending read. A change to either tip or the upstream mapping invalidates
 further pages. Retry starts a fresh preview. Selecting a commit uses the shared history locator
 and respects locked filters.
+
+A failed background Fetch can still update some refs. Refresh status, branches and history in
+the same live view after such a failure. A skipped Fetch leaves the normal local refresh schedule
+in place. Queued index writes defer the attempt without using the 15-minute interval.
 
 The active, visible and focused project refreshes branch tracking at the configured interval.
 With automatic status refresh off, branch checks use the longer of three minutes and the configured
@@ -1003,6 +1018,12 @@ Reset All target selection reads full symbolic HEAD first, without scanning all 
 Clone planning is read-only: address discovery, choosing a directory and prefilled paths never create the destination. The explicit clone request validates all arguments and cancellation before creating missing parents and starting Git. Invalid/cancelled preflight creates no folder; an already-started failed clone retains its partial directory for user inspection.
 
 ## Checkout synchronization
+
+Branch selection checks the requested ref namespace and uses Git switch with remote guessing
+disabled for existing local branches. A stale selection cannot restore a similarly named file,
+detach at a tag or create an unintended tracking branch. Explicit remote checkout resolves the
+longest configured remote name, then reuses the corresponding local branch or creates it from
+the full remote ref. Git-flow finish uses the same local-only switch.
 
 Branch creation accepts local changes. Creating and checking out a branch from HEAD or a selected
 commit, checking out under a new name and switching to an existing branch use Git's ordinary

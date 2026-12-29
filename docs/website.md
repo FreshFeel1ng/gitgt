@@ -121,7 +121,10 @@ Optional `GITHUB_API_TOKEN` can be configured in the Vercel server environment t
 anonymous rate limits; never prefix it with `VITE_` or put it in the repository/client bundle.
 
 Existing verified downloads remain usable while the live metadata request is pending. Metadata changes refresh only download and release content. Changing the platform updates the primary action and highlighted platform in place. Both preserve screenshot zoom, scroll position, focus and expanded FAQ entries. Disposing the page aborts pending metadata requests and skips further fetches. A cached
-older release cannot replace a newer verified snapshot.
+older release cannot replace a newer verified snapshot. If GitHub lists a release without any
+usable installers, keep the available snapshot with its own version and notes. Failed HTTP
+responses release their bodies. The Stars endpoint returns 503 on timeout even if a late count
+arrives and never writes after disconnection.
 
 Android, iOS and unknown systems start without an automatic desktop selection. The platform selector
 remains available for manual macOS/Windows choice. Without a verified package, the main download

@@ -7,6 +7,7 @@
 - Select two commits with Command or Ctrl, then right-click and choose **Compare selected commits**. Compare branches, tags and the working tree in the same read-only dialog. Swap sides, refresh or inspect commits unique to each revision.
 - Copy information for selected commits in display order with Command+C on macOS or Ctrl+C on Windows. Fixed a macOS clipboard permission error with **Copy commit message only**.
 - File history follows renames across pages. Retry failed text previews in file history and Stash. Compare images directly in file status, commit history, file history and Stash.
+- Undo stops if a shallow clone lacks the parent commit, keeping the current branch and local changes intact.
 
 ### Sync and conflicts
 
@@ -14,9 +15,11 @@
 - Hover over ↑ or ↓ in the sidebar to preview commits unique to the local branch or its upstream. Select a commit to locate it in history without fetching or switching branches.
 - Push renamed branches under their new name from the destination menu or by toggling **Track** off and on. The commit editor updates the push target. Pull prefers the upstream if no same-name branch exists.
 - Single-remote Fetch now uses the same remote for preview and execution, including names containing slashes. Background Fetch respects the active project’s settings.
+- Background Fetch waits for pending index writes and refreshes local state even if only some remotes succeeded. Checking out a remote branch recognizes remote names containing slashes.
 - The Merge dialog estimates conflicts between committed revisions in the background. Expand the count to see up to 20 paths, or merge immediately. Temporary objects are cleaned up even on cancellation.
 - See the unresolved block count for the current text file. Jump to the previous or next conflict across filtered files without editing or staging anything.
 - Batch actions affect only selected files matching the current section and filter. When a file replaces a folder or vice versa, status and history show both changes. File previews exclude changes inside the folder.
+- Stage and Unstage keep file and folder replacements scoped to your selection. GitGT identifies any other paths you need to select before changing the index.
 
 ### Local AI Agents
 
@@ -34,6 +37,8 @@
 - MeiMei’s thinking bubble stays visible during AI tasks. Double-clicking changes her expression. MeiMei and chat animations resume smoothly when interrupted. The glow follows the window border highlight. Search, previews and conflict navigation respect reduced motion.
 - Fixed accidental actions during text composition, focus in nested dialogs and selection of disabled menu items. Long lists stay aligned when switching views or paging through history.
 - Fixed operations involving same-name branches and tags or special characters in conflict and nested repository paths. Command history survives project switches and marks shortened output.
+- Switching to a missing branch leaves same-name files untouched. Closing tabs preserves your latest project selection and saves the closure even if the next project cannot open.
 - Large Git configurations load without stalling. Long file lists, model menus and error logs require less repeated processing.
 - Dev and production keep settings and chat history separate and now also use distinct appearance caches and backup filenames. Cleanup checks which files belong to the Dev app or Windows updater.
 - The website keeps screenshot previews, expanded FAQs and keyboard focus in place when download information changes.
+- Existing downloads remain available while a newer release has no installers. Failed HTTP requests release their response streams, and late GitHub Stars responses respect the timeout.

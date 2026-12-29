@@ -14,7 +14,7 @@ export const catalog: Record<Key, string> = {
     '21 palettes, thèmes clair et sombre, huit langues et polices distinctes pour l’interface et les diffs. Chat et bordures respectent la réduction des animations.',
   软件用途: 'À quoi sert GitGT ?',
   软件用途说明:
-    'Comparez commits, branches, tags et arbre de travail en lecture seule. Publiez les branches sous leur nouveau nom.',
+    'Comparez commits, branches, tags et arbre de travail en lecture seule. Publiez les branches renommées. Annulation bloquée si le parent manque dans un clone superficiel.',
   需要安装Git: 'Faut-il aussi installer Git ?',
   需要安装Git说明: 'Oui, le Git du système suffit. Git LFS est facultatif.',
   文件类型图标: 'Reconnaître les types de fichiers',
@@ -95,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Faites glisser les onglets sur deux rangées. Par défaut, Actualiser ou un double-clic sur MeiMei lance Fetch sur tous les dépôts distants. Désactivable dans les réglages Git.',
   暂存与历史: 'Modifications et historique',
   暂存历史说明:
-    'Survolez ↑↓ pour voir les commits locaux ou en amont. Cherchez les changements par texte ou regex avec Entrée ou Rechercher. Double-cliquez pour situer le commit. Indexez blocs ou lignes en vue unifiée ou parallèle. Les actions groupées suivent le filtre de la section. Blame signale les modifications. Suivez les renommages entre pages, copiez les détails et fixez les filtres. Voies stables et trois densités.',
+    'Survolez ↑↓ pour les commits locaux ou en amont. Entrée ou Rechercher lance la recherche de code par texte ou regex. Double-clic pour localiser. Indexez blocs ou lignes dans les deux vues. La sélection filtrée reste exacte même si un dossier remplace un fichier. Blame marque les changements. Suivez les renommages, copiez les détails et figez les filtres. Graphe aligné, trois densités.',
   并行工作区: 'Worktrees parallèles',
   并行工作区说明:
     'Fermer un onglet conserve l’arbre de travail. Git-flow et Git LFS, installé séparément, sont facultatifs.',
