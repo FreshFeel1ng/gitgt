@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Chat por árbol y modelo por tarea. El asistente opcional pide confirmar cada escritura. Tab acepta el borrador, que prioriza el índice. Revisa riesgos, compara ramas y resuelve conflictos. El chat y el brillo del borde respetan el movimiento reducido. Doble clic en MeiMei para actualizar y hacer Fetch.',
+    'Chat por árbol y modelo por tarea. El asistente opcional pide confirmar cada escritura. Tab acepta el borrador, que prioriza el índice. Revisa riesgos, compara ramas y resuelve conflictos. El chat y el brillo del borde respetan el movimiento reducido. Refresh y el doble clic en MeiMei ejecutan Fetch en todos los remotos por defecto. Puedes desactivarlo en la configuración de Git.',
   轻量设计: 'Ligero desde el diseño',
   轻量设计说明:
     'WebView y Git del sistema, vistas bajo demanda, ajustes por fotograma, listas virtuales y lecturas limitadas y cancelables. Los proyectos inactivos liberan datos y terminan las escrituras. Las imágenes omiten el diff de texto.',

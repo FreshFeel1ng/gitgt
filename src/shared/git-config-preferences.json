@@ -24,6 +24,7 @@
   "gitgt.checkSubmodules": ["true", "false"],
   "gitgt.mergeAutoCommit": ["true", "false"],
   "gitgt.autoRefresh": ["true", "false"],
+  "gitgt.refreshFetchAll": ["true", "false"],
   "gitgt.backgroundFetch": ["true", "false"],
   "gitgt.disableSubmoduleRecursion": ["true", "false"],
   "http.postBuffer": {

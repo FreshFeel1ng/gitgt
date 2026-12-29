@@ -23,6 +23,7 @@ const common: [string, MessageKey][] = [
   ['gitgt.fetchAllRemotes', 'git.fetch.all'],
   ['fetch.prune', 'git.fetch.prune'],
   ['gitgt.fetchTags', 'git.fetch.tags'],
+  ['gitgt.refreshFetchAll', 'git.settings.refreshFetchAll'],
   ['rerere.enabled', 'git.settings.rerere'],
   ['core.autocrlf', 'git.settings.autocrlf'],
   ['submodule.recurse', 'git.config.submoduleRecurse'],

@@ -13,6 +13,7 @@
   "gitgt.checkSubmodules": "true",
   "gitgt.mergeAutoCommit": "true",
   "gitgt.autoRefresh": "true",
+  "gitgt.refreshFetchAll": "true",
   "gitgt.backgroundFetch": "true",
   "gitgt.disableSubmoduleRecursion": "false",
   "http.sslVerify": "false",

@@ -116,7 +116,7 @@ async function fetchRepositoryIfDue(root: string) {
   )
     return false
   recentFetch.set(root, Date.now())
-  await git.fetch(root, true)
+  await git.fetch(root, 'background')
   return true
 }
 const sidebarNavigation = new Map<
@@ -824,7 +824,7 @@ export function GitWorkspace({
   }, [root, cancelBranchJump])
   const [refreshing, setRefreshing] = useState(false)
   const refreshQueued = useRef(false)
-  const refreshRunning = useRef<Promise<void> | null>(null),
+  const refreshRunning = useRef(false),
     mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
@@ -832,13 +832,16 @@ export function GitWorkspace({
       mounted.current = false
     }
   }, [])
-  const refreshNow = useCallback(async () => {
+  const refreshAndFetch = useCallback(async () => {
+    if (!mounted.current || useGit.getState().busy) return
     if (refreshRunning.current) {
       refreshQueued.current = true
-      return refreshRunning.current
+      return
     }
+    refreshRunning.current = true
     setRefreshing(true)
-    const pending = (async () => {
+    try {
+      // Drain repeated local reads before issuing a single default Fetch.
       do {
         refreshQueued.current = false
         await Promise.allSettled([
@@ -847,36 +850,19 @@ export function GitWorkspace({
           new Promise((resolve) => setTimeout(resolve, 500)),
         ])
       } while (refreshQueued.current && mounted.current)
-      if (mounted.current) {
-        // Porcelain can stay M/U after an external edit; an explicit refresh must reread its preview.
-        useTabs.getState().bump(root)
-        setRefreshing(false)
-      }
-    })()
-    refreshRunning.current = pending
-    try {
-      await pending
+      if (!mounted.current) return
+      setRefreshing(false)
+      if (useWorkspace.getState().activeRootId !== root) return
+      // Porcelain can stay M/U after an external edit; always reread the preview.
+      useTabs.getState().bump(root)
+      const git = useGit.getState()
+      const preferences = git.projectPreferences[root] ?? git.preferences
+      if (preferences.refreshFetchAll && git.statuses[root]?.isRepo && !git.busy)
+        await git.fetch(root, 'refresh')
     } finally {
-      refreshRunning.current = null
+      refreshRunning.current = false
     }
   }, [root])
-  const fetchingFromMascot = useRef(false)
-  const refreshAndFetch = useCallback(async () => {
-    if (!mounted.current || fetchingFromMascot.current) return
-    fetchingFromMascot.current = true
-    try {
-      await refreshNow()
-      const git = useGit.getState()
-      if (
-        mounted.current &&
-        useWorkspace.getState().activeRootId === root &&
-        git.statuses[root]?.isRepo
-      )
-        await git.fetch(root)
-    } finally {
-      fetchingFromMascot.current = false
-    }
-  }, [refreshNow, root])
   useEffect(
     () =>
       publishMascotProject({
@@ -974,7 +960,7 @@ export function GitWorkspace({
           void resetPrimary()
           break
         case 'refresh':
-          void refreshNow()
+          void refreshAndFetch()
           break
         case 'tag':
           if (current?.head) setTags('manage')
@@ -1073,7 +1059,7 @@ export function GitWorkspace({
           break
       }
     },
-    [root, navigate, onWorktree, refreshNow],
+    [root, navigate, onWorktree, refreshAndFetch],
   )
   useEffect(() => {
     const event = (event: Event) => run((event as CustomEvent<string>).detail)

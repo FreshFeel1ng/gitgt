@@ -154,6 +154,7 @@ export const zhCN: Record<string, string> = {
   'git.settings.mergeNoFf': '即使是快进合并也创建新提交',
   'git.settings.pullRebase': '跟踪分支默认使用变基代替合并',
   'git.settings.autoRefresh': '自动刷新 Git 状态',
+  'git.settings.refreshFetchAll': '刷新时获取所有远端',
   'git.settings.backgroundFetch': '后台获取远程更新',
   'git.settings.disableSubmoduleRecursion': '递归执行子模块操作',
   'git.settings.editGlobal': '全局 Git 配置文件',

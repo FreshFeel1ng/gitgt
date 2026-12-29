@@ -2938,28 +2938,33 @@ pub struct FetchOptions {
     remote: String,
     expected_url: String,
 }
-pub(super) fn fetch_remotes(root: &str, options: Option<&FetchOptions>) -> AppResult<String> {
+fn fetch_remotes(root: &str, options: Option<&FetchOptions>, refresh: bool) -> AppResult<String> {
     let preferences = super::git_config::load_project(root)?;
+    // The setting may have changed while the workspace was reloading local status.
+    if refresh && !preferences.refresh_fetch_all {
+        return Err(AppError::c("git.readCancelled"));
+    }
     let remotes = super::git_config::remotes(root)?;
     if remotes.is_empty() {
         return Err(AppError::c("git.noRemote"));
     }
     let all = options
         .map(|v| v.all_remotes)
-        .unwrap_or(preferences.fetch_all_remotes);
+        .unwrap_or(refresh || preferences.fetch_all_remotes);
     let prune = options.map(|v| v.prune).unwrap_or(preferences.fetch_prune);
     let tags = options
         .map(|v| v.store_tags)
         .unwrap_or(preferences.fetch_tags);
-    let selected = if let Some(options) = options {
-        if !all
-            && !remotes
-                .iter()
-                .any(|r| r.name == options.remote && r.url == options.expected_url)
+    let selected = if all {
+        None
+    } else if let Some(options) = options {
+        if !remotes
+            .iter()
+            .any(|r| r.name == options.remote && r.url == options.expected_url)
         {
             return Err(AppError::c("git.graphChanged"));
         }
-        options.remote.clone()
+        Some(options.remote.as_str())
     } else {
         let (_, current) =
             run_text_with_timeout(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
@@ -2971,13 +2976,12 @@ pub(super) fn fetch_remotes(root: &str, options: Option<&FetchOptions>) -> AppRe
                 &format!("branch.{}.remote", current.trim()),
             ],
         )?;
-        remotes
+        let remote = remotes
             .iter()
             .find(|r| r.name == upstream.trim())
             .or_else(|| remotes.iter().find(|r| r.name == "origin"))
-            .unwrap_or(&remotes[0])
-            .name
-            .clone()
+            .unwrap_or(&remotes[0]);
+        Some(remote.name.as_str())
     };
     if options.is_some() {
         super::git_config::remember_project_options(
@@ -2990,7 +2994,10 @@ pub(super) fn fetch_remotes(root: &str, options: Option<&FetchOptions>) -> AppRe
         )?;
     }
     let mut output = Vec::new();
-    for remote in remotes.iter().filter(|r| all || r.name == selected) {
+    for remote in remotes
+        .iter()
+        .filter(|r| selected.is_none_or(|name| r.name == name))
+    {
         output.push(super::git_recovery::sync_remote_options(
             root,
             &remote.name,
@@ -3008,12 +3015,17 @@ pub fn git_fetch(
     root: String,
     options: Option<FetchOptions>,
     background: bool,
+    refresh: Option<bool>,
 ) -> AppResult<String> {
+    let refresh = refresh.unwrap_or(false);
+    if refresh && (background || options.is_some()) {
+        return Err(AppError::c("git.invalidQuery"));
+    }
     let _write = crate::state::begin_git_write()?;
     let root_path = state.authorize(&root)?;
     let root_str = root_path.to_string_lossy().to_string();
     let _history_suppression = background.then(super::git_command_history::suppress);
-    let result = fetch_remotes(&root_str, options.as_ref());
+    let result = fetch_remotes(&root_str, options.as_ref(), refresh);
     if options.is_some() {
         let _ = tauri::Emitter::emit(&app, "git:config-changed", ());
     }
@@ -4373,7 +4385,7 @@ mod tests {
             remote: "origin".into(),
             expected_url: remote.path().into(),
         };
-        fetch_remotes(repo.path(), Some(&options)).unwrap();
+        fetch_remotes(repo.path(), Some(&options), false).unwrap();
         assert!(
             !run_text(
                 repo.path(),
@@ -4385,7 +4397,7 @@ mod tests {
         repo.git(&["reset", "--hard", "origin/main"]);
         repo.git(&["tag", "local-only"]);
         remote.git(&["branch", "-D", "obsolete"]);
-        fetch_remotes(repo.path(), Some(&options)).unwrap();
+        fetch_remotes(repo.path(), Some(&options), false).unwrap();
         assert!(
             run_text(
                 repo.path(),
@@ -4401,7 +4413,7 @@ mod tests {
         );
         options.prune = true;
         options.store_tags = true;
-        fetch_remotes(repo.path(), Some(&options)).unwrap();
+        fetch_remotes(repo.path(), Some(&options), false).unwrap();
         assert!(
             !run_text(
                 repo.path(),
@@ -4427,8 +4439,82 @@ mod tests {
         remote.write("next", "next");
         remote.commit("next");
         remote.git(&["tag", "-f", "v1"]);
-        assert!(fetch_remotes(repo.path(), Some(&options)).is_err());
+        assert!(fetch_remotes(repo.path(), Some(&options), false).is_err());
         assert_eq!(repo.git(&["rev-parse", "v1"]).trim(), first);
+    }
+    #[test]
+    fn refresh_fetches_every_remote_and_branch_without_replacing_fetch_choices() {
+        use super::super::git_test_repo::TestRepo as Fixture;
+        let repo = Fixture::new();
+        repo.write("local", "local");
+        let local = repo.commit("local");
+        repo.git(&["config", "gitgt.refreshFetchAll", "true"]);
+        assert_eq!(
+            fetch_remotes(repo.path(), None, true).unwrap_err().code,
+            "git.noRemote"
+        );
+        let remotes = [("origin", Fixture::new()), ("backup", Fixture::new())];
+        for (name, remote) in &remotes {
+            remote.write("base", name);
+            remote.commit("base");
+            remote.git(&["branch", "topic"]);
+            remote.write("tip", name);
+            remote.commit("tip");
+            remote.git(&["tag", name]);
+            repo.git(&["remote", "add", "-t", "main", name, remote.path()]);
+        }
+        repo.git(&["config", "branch.main.remote", "backup"]);
+        repo.git(&["config", "gitgt.fetchAllRemotes", "false"]);
+        repo.git(&["config", "gitgt.refreshFetchAll", "false"]);
+        assert_eq!(
+            fetch_remotes(repo.path(), None, true).unwrap_err().code,
+            "git.readCancelled"
+        );
+        fetch_remotes(repo.path(), None, false).unwrap();
+        assert_eq!(
+            repo.git(&[
+                "for-each-ref",
+                "--format=%(refname:short)",
+                "refs/remotes/origin"
+            ]),
+            ""
+        );
+        repo.git(&["rev-parse", "--verify", "refs/remotes/backup/main"]);
+
+        repo.git(&["config", "gitgt.refreshFetchAll", "true"]);
+        repo.git(&["config", "fetch.prune", "true"]);
+        repo.git(&["config", "gitgt.fetchTags", "true"]);
+        repo.git(&["update-ref", "refs/remotes/origin/obsolete", &local]);
+        let config = repo.root.join(".git/config");
+        let before = std::fs::read(&config).unwrap();
+        fetch_remotes(repo.path(), None, true).unwrap();
+        for (name, remote) in &remotes {
+            for branch in ["main", "topic"] {
+                assert_eq!(
+                    repo.git(&["rev-parse", &format!("refs/remotes/{name}/{branch}")]),
+                    remote.git(&["rev-parse", branch])
+                );
+            }
+            assert_eq!(
+                repo.git(&["rev-parse", &format!("refs/tags/{name}")]),
+                remote.git(&["rev-parse", "main"])
+            );
+        }
+        assert!(
+            !run_text(
+                repo.path(),
+                &[
+                    "show-ref",
+                    "--verify",
+                    "--quiet",
+                    "refs/remotes/origin/obsolete"
+                ]
+            )
+            .unwrap()
+            .0
+        );
+        assert_eq!(std::fs::read(config).unwrap(), before);
+        assert_eq!(repo.git(&["rev-parse", "HEAD"]).trim(), local);
     }
     #[test]
     fn single_remote_fetch_checks_the_source_and_remembers_only_project_choices() {
@@ -4451,7 +4537,7 @@ mod tests {
             remote: "origin".into(),
             expected_url: one.path().into(),
         };
-        fetch_remotes(repo.path(), Some(&options)).unwrap();
+        fetch_remotes(repo.path(), Some(&options), false).unwrap();
         assert!(
             !run_text(
                 repo.path(),
@@ -4475,7 +4561,9 @@ mod tests {
         let before = std::fs::read(repo.root.join(".git/config")).unwrap();
         options.expected_url = "changed".into();
         assert_eq!(
-            fetch_remotes(repo.path(), Some(&options)).unwrap_err().code,
+            fetch_remotes(repo.path(), Some(&options), false)
+                .unwrap_err()
+                .code,
             "git.graphChanged"
         );
         assert_eq!(
@@ -4483,7 +4571,7 @@ mod tests {
             before
         );
         options.all_remotes = true;
-        fetch_remotes(repo.path(), Some(&options)).unwrap();
+        fetch_remotes(repo.path(), Some(&options), false).unwrap();
         assert!(
             run_text(
                 repo.path(),

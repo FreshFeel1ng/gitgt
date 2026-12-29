@@ -99,10 +99,12 @@ export type GitPreferences = {
   fetchPrune: boolean
   fetchTags: boolean
   autoRefresh: boolean
+  refreshFetchAll: boolean
   backgroundFetch: boolean
   disableSubmoduleRecursion: boolean
 }
 export type GitRemote = { name: string; url: string }
+export type GitFetchSource = 'background' | 'refresh'
 export type GitStashEntry = { selector: string; sha: string; time: number; message: string }
 export type GitStashPage = { entries: GitStashEntry[]; hasMore: boolean }
 export type GitCommitResult = { output: string; historyError: CodedError | null }
@@ -1037,15 +1039,22 @@ export const api = {
     invoke<string>('git_push', { root, retrySnapshot }),
   gitFetch: (
     root: string,
-    options?: {
-      allRemotes: boolean
-      prune: boolean
-      storeTags: boolean
-      remote: string
-      expectedUrl: string
-    },
-    background?: boolean,
-  ) => invoke<string>('git_fetch', { root, options, background: background ?? false }),
+    options?:
+      | GitFetchSource
+      | {
+          allRemotes: boolean
+          prune: boolean
+          storeTags: boolean
+          remote: string
+          expectedUrl: string
+        },
+  ) =>
+    invoke<string>('git_fetch', {
+      root,
+      options: typeof options === 'object' ? options : undefined,
+      background: options === 'background',
+      refresh: options === 'refresh',
+    }),
   gitBlame: (root: string, rel: string, contents: string | null = null, version = 0) =>
     invoke<BlameResult>('git_blame', { root, rel, contents, version }),
   gitCommitDetail: (root: string, sha: string) =>

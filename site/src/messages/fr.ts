@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Un chat par arbre, un modèle par tâche. L’assistant facultatif demande confirmation avant chaque écriture. Tab accepte le brouillon basé en priorité sur l’index. Évaluez les risques et comparez les branches. Le chat et les effets de bordure respectent la réduction des animations. Double-clic sur MeiMei pour actualiser et lancer Fetch.',
+    'Un chat par arbre, un modèle par tâche. L’assistant facultatif demande confirmation avant chaque écriture. Tab accepte le brouillon basé en priorité sur l’index. Évaluez les risques et comparez les branches. Le chat et les effets de bordure respectent la réduction des animations. Par défaut, Actualiser ou un double-clic sur MeiMei lance Fetch sur tous les dépôts distants. Désactivez cette option dans les réglages Git.',
   轻量设计: 'Léger dès la conception',
   轻量设计说明:
     'WebView et Git du système, vues à la demande, ajustements par image, listes virtuelles et lectures bornées et annulables. Les projets inactifs libèrent leurs données et terminent les écritures. Les images évitent le diff texte.',

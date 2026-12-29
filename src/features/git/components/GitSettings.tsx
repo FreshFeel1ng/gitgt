@@ -24,6 +24,7 @@ import { reportGitError } from '../lib/gitErrors'
 import { dismissOnBackdrop } from './dialogBackdrop'
 
 const fields: [keyof GitPreferences, MessageKey][] = [
+  ['refreshFetchAll', 'git.settings.refreshFetchAll'],
   ['backgroundFetch', 'git.settings.backgroundFetch'],
   ['disableSubmoduleRecursion', 'git.settings.disableSubmoduleRecursion'],
 ]
@@ -44,10 +45,10 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
       saveActions.current.delete(id)
     }
   }, [])
-  const [preferenceDraft, setPreferenceDraft] = useState<GitPreferences | null>(null)
+  const [preferenceDraft, setPreferenceDraft] = useState<Partial<GitPreferences>>({})
   const globalPreferences = useGit((s) => s.preferences)
   const projectPreferences = useGit((s) => (root ? s.projectPreferences[root] : undefined))
-  const preferences = preferenceDraft ?? projectPreferences ?? globalPreferences
+  const preferences = { ...(projectPreferences ?? globalPreferences), ...preferenceDraft }
   const gitBusy = useGit((s) => s.busy) !== null
   const info = useGit((s) => (root ? s.identities[root] : undefined))
   const [section, setSection] = useState<
@@ -69,8 +70,7 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
   const identityDrafts = useRef(
     new Map<'global' | 'local', { name: string; email: string; useGlobal: boolean }>(),
   )
-  const preferenceTouched = useRef(false),
-    remoteTouched = useRef(false)
+  const remoteTouched = useRef(false)
   const [visited, setVisited] = useState(new Set(['general']))
   const editIdentity = (patch: Partial<{ name: string; email: string; useGlobal: boolean }>) =>
     identityDrafts.current.set(scope, { name, email, useGlobal, ...patch })
@@ -163,9 +163,6 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
       setRunning(false)
     }
   }
-  useEffect(() => {
-    if (!preferenceTouched.current && projectPreferences) setPreferenceDraft(projectPreferences)
-  }, [projectPreferences])
   const editConfig = (target: 'global' | 'local' | 'ignore' | 'global-ignore') =>
     void run(async () => {
       const path = await api.gitPrepareConfig(root, target)
@@ -195,21 +192,12 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
           failed()
           return
         }
-      if (root && preferenceDraft && preferenceTouched.current) {
-        if (
-          !(await run(() =>
-            useGit
-              .getState()
-              .setProjectPreferences(
-                root,
-                Object.fromEntries(fields.map(([key]) => [key, preferenceDraft[key]])),
-              ),
-          ))
-        ) {
+      if (root && Object.keys(preferenceDraft).length) {
+        if (!(await run(() => useGit.getState().setProjectPreferences(root, preferenceDraft)))) {
           failed()
           return
         }
-        preferenceTouched.current = false
+        setPreferenceDraft({})
       }
       const identities = [...identityDrafts.current]
       for (const [targetScope, draft] of identities) {
@@ -378,11 +366,11 @@ export function GitSettings({ root, onClose }: { root: string | null; onClose: (
                         !projectPreferences
                       }
                       onChange={(value) => {
-                        preferenceTouched.current = true
-                        setPreferenceDraft({
-                          ...preferences,
-                          [key]: key === 'disableSubmoduleRecursion' ? !value : value,
-                        })
+                        // Writing an unchanged project key would pin its inherited global value.
+                        const enabled = key === 'disableSubmoduleRecursion' ? !value : value
+                        const next = { ...preferenceDraft, [key]: enabled }
+                        if (enabled === projectPreferences?.[key]) delete next[key]
+                        setPreferenceDraft(next)
                       }}
                     />
                   </Row>

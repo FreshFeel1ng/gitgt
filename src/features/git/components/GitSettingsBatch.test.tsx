@@ -91,6 +91,40 @@ it('reports failed persistence without success and retains the draft for retry',
   expect(useUi.getState().toast).toHaveBeenLastCalledWith(t('git.settings.saved'), 'success')
 })
 
+it.each([true, false])(
+  'saves only the project refresh Fetch override when the effective value is %s',
+  async (enabled) => {
+    const root = '/test/settings-refresh'
+    useWorkspace.setState({
+      roots: [{ id: root, name: 'Demo', isGitRepo: true }],
+      activeRootId: root,
+    })
+    const preferences = {
+      ...useGit.getState().preferences,
+      refreshFetchAll: enabled,
+      fetchAllRemotes: !enabled,
+    }
+    useGit.setState({ projectPreferences: { [root]: preferences } })
+    const persist = vi.spyOn(api, 'gitSetProjectPreferences').mockResolvedValue({
+      ...preferences,
+      refreshFetchAll: !enabled,
+    })
+    await act(async () => renderer.render(<GitSettings root={root} onClose={() => {}} />))
+    const control = host.querySelector<HTMLButtonElement>(
+      `[role="switch"][aria-label="${t('git.settings.refreshFetchAll')}"]`,
+    )!
+    expect(control.getAttribute('aria-checked')).toBe(String(enabled))
+    await act(async () => control.click())
+    await act(async () => control.click())
+    await act(async () => save().click())
+    expect(persist).not.toHaveBeenCalled()
+    await act(async () => control.click())
+    await act(async () => save().click())
+    expect(persist).toHaveBeenCalledExactlyOnceWith(root, { refreshFetchAll: !enabled })
+    expect(control.getAttribute('aria-checked')).toBe(String(!enabled))
+  },
+)
+
 it('propagates a project Git configuration write failure to the shared save result', async () => {
   const root = '/test/settings-save'
   useWorkspace.setState({
@@ -109,7 +143,9 @@ it('propagates a project Git configuration write failure to the shared save resu
       .click(),
   )
   await act(async () => save().click())
-  expect(api.gitSetProjectPreferences).toHaveBeenCalledOnce()
+  expect(api.gitSetProjectPreferences).toHaveBeenCalledExactlyOnceWith(root, {
+    backgroundFetch: false,
+  })
   expect(useUi.getState().toast).toHaveBeenLastCalledWith(t('git.settings.saveFailed'), 'error')
   expect(useUi.getState().toast).not.toHaveBeenCalledWith(t('git.settings.saved'), 'success')
 })

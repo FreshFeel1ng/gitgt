@@ -158,6 +158,7 @@ export const ja: Record<string, string> = {
   'git.settings.mergeNoFf': '早送りマージでも新しいコミットを作成',
   'git.settings.pullRebase': '追跡ブランチでは既定でマージの代わりにリベース',
   'git.settings.autoRefresh': 'Git 状態を自動更新',
+  'git.settings.refreshFetchAll': '更新時にすべてのリモートから取得',
   'git.settings.backgroundFetch': 'バックグラウンドでフェッチ',
   'git.settings.disableSubmoduleRecursion': 'サブモジュール操作を再帰的に実行',
   'git.settings.editGlobal': 'グローバル Git 設定ファイル',

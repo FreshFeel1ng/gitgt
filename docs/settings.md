@@ -51,7 +51,7 @@ For AI settings, the [AI Agent specification](ai.md) owns the defaults and featu
 AI section to Settings, using the existing preference schema/default and atomic persistence boundary.
 
 The collapsed task model section edits optional Agent, source, model and reasoning overrides for ten tasks. Missing overrides inherit the global selection. Project chat choices have priority for manual messages. Reset one task or all known tasks without removing future task keys. AI operations have an independent switch that defaults off.
-AI is off by default. After enabling AI is saved, the local Agent scan starts automatically. Repainting AI settings preserves the scroll position, focused control, expanded prompts and cached Agent rows. The independently enabled MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) switch sits immediately below AI. It controls the local companion, including Git and update feedback, gestures and idle greetings. Double-clicking MeiMei changes the expression and refreshes the active repository before Fetch, regardless of the AI switch. Agent, model and reasoning are the first selectors after enabling AI. Project and status-bar AI controls require a detected installed supported selected Agent. The enable switch has a help tooltip explaining installation and redetection. Context retention is 3 days by default, with 1, 3, 5, 7 and 15 day choices. Automatic
+AI is off by default. After enabling AI is saved, the local Agent scan starts automatically. Repainting AI settings preserves the scroll position, focused control, expanded prompts and cached Agent rows. The independently enabled MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) switch sits immediately below AI. It controls the local companion, including Git and update feedback, gestures and idle greetings. Double-clicking MeiMei changes the expression and uses the active repository’s Refresh action, regardless of the AI switch. Agent, model and reasoning are the first selectors after enabling AI. Project and status-bar AI controls require a detected installed supported selected Agent. The enable switch has a help tooltip explaining installation and redetection. Context retention is 3 days by default, with 1, 3, 5, 7 and 15 day choices. Automatic
 commit suggestions and the status-bar AI entry use switches. Gold Rose is the default AI accent,
 with five presets and a custom solid/gradient color field under the [design rules](../DESIGN.md). Five fixed AI icon choices follow that accent.
 Prompt editing, custom provider configuration and connection testing precede the local Agent list at
@@ -241,6 +241,13 @@ Global Git preference controls use Switches. Existing numeric/extended Git modes
 until the user edits that setting; an explicit edit selects its boolean behavior. Configuration
 navigation uses short single-line labels and full-value tooltips. Pull/Fetch choices live in their
 operation dialogs, with confirmed project choices overriding inherited global defaults.
+
+**Fetch all remotes on refresh** (`gitgt.refreshFetchAll`) defaults to on in Git Configuration.
+A project can override the global value. Editing another project option preserves inheritance.
+Workspace Refresh and a double-click on MeiMei first refresh local state, then fetch all branches
+from every configured remote once if enabled. The Fetch dialog’s remote selection, scheduled
+status refresh and background fetching remain independent.
+
 Disable SSL certificate validation defaults on, as requested. An existing explicit Git SSL value
 remains authoritative; merely opening or saving unrelated controls does not write that default to
 the user's global file. GitGT applies the fallback only to its managed Git network processes.

@@ -164,6 +164,7 @@ export const fr: Record<string, string> = {
   'git.settings.mergeNoFf': 'Créer un commit même en cas d’avance rapide',
   'git.settings.pullRebase': 'Utiliser rebase par défaut pour les branches suivies',
   'git.settings.autoRefresh': 'Actualiser automatiquement l’état Git',
+  'git.settings.refreshFetchAll': 'Récupérer tous les dépôts distants à l’actualisation',
   'git.settings.backgroundFetch': 'Récupérer les dépôts distants en arrière-plan',
   'git.settings.disableSubmoduleRecursion':
     'Exécuter récursivement les actions sur les sous-modules',

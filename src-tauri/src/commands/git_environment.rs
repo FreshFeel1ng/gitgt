@@ -70,6 +70,7 @@ const GLOBAL_KEYS: &[&str] = &[
     "fetch.prune",
     "gitgt.mergeAutoCommit",
     "gitgt.fetchAllRemotes",
+    "gitgt.refreshFetchAll",
     "gitgt.fetchTags",
     "rerere.enabled",
     "core.autocrlf",

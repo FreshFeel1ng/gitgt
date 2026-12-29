@@ -11,6 +11,21 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## Fetch all remotes on refresh
+
+Component tests exercised the toolbar, menu and MeiMei with the option on and off, overlapping
+requests, switching projects and closing the workspace. The Git configuration tests checked global
+and project settings and verified that editing another option preserves the inherited value.
+Disposable Git repositories verified that one Refresh fetched both main and topic from two local
+remotes configured to track only main. It honored tag and prune preferences and preserved HEAD and
+the project configuration file.
+
+An optimized macOS Dev build opened a disposable project in an isolated profile. With background
+fetch disabled and standalone Fetch set to a single remote, the toolbar fetched both remotes once
+each. Disabling the global switch left local changes visible and produced no Fetch in the Git trace.
+Enabling the project override and clicking Refresh twice in quick succession fetched each remote
+once and updated the tracking refs. The global value stayed off and HEAD stayed unchanged.
+
 ## AI and Git motion
 
 An isolated optimized Apple Silicon macOS build used a simulated Agent and two disposable

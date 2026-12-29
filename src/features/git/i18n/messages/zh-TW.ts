@@ -154,6 +154,7 @@ export const zhTW: Record<string, string> = {
   'git.settings.mergeNoFf': '即使是快轉合併也建立新提交',
   'git.settings.pullRebase': '追蹤分支預設使用重定基底代替合併',
   'git.settings.autoRefresh': '自動重新整理 Git 狀態',
+  'git.settings.refreshFetchAll': '重新整理時擷取所有遠端',
   'git.settings.backgroundFetch': '背景擷取遠端更新',
   'git.settings.disableSubmoduleRecursion': '遞迴執行子模組操作',
   'git.settings.editGlobal': '全域 Git 設定檔',

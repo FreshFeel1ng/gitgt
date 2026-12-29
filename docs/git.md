@@ -8,9 +8,13 @@ defines the request scope, draft validity, result routing and fallback rules.
 
 The opt-in AI operations panel validates a bounded plan before dispatch. Confirm each index, local branch, Fetch or Stash write against a fresh repository snapshot. Stash applies by object ID and keeps the entry. Existing hooks, triggers, write serialization and refresh rules apply. A failed step stops the plan and leaves prior changes in place. Commit, Pull, Push, Merge and Rebase open existing controls. Cherry-pick locates the commit for manual action.
 
-Double-clicking MeiMei in a repository starts an explicit refresh followed by Fetch, independently
-of AI availability. Repeated gestures share the running operation. The workspace rechecks the
-active repository before Fetch, so leaving the project during refresh cannot initiate a stale Fetch.
+Clicking Refresh in the workspace or double-clicking MeiMei refreshes local status and refs even
+with AI off. By default, GitGT then fetches from all remotes once using the existing prune and tag settings.
+Turn off **Fetch all remotes on refresh** in Git Configuration for local refresh only. This setting
+leaves the standalone Fetch remote selection and background Fetch policy unchanged.
+Repeated requests during the refresh share a single Fetch All. Switching projects before it starts
+skips it. If no remote is configured, the local refresh completes quietly. Standalone Fetch still
+reports the missing remote. Other Fetch errors remain visible in both paths.
 
 ## Optional review and workflow tools
 

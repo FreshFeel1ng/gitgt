@@ -11,6 +11,7 @@ import {
   type GitIdentity,
   type GitIdentityInfo,
   type GitPreferences,
+  type GitFetchSource,
   type GitBranchTarget,
   type GitMergeDialogOptions,
   type GitCommitOptions,
@@ -275,7 +276,7 @@ type State = {
   pull: (root: string) => Promise<void>
   pullSelection: (root: string, request: GitPullSelection) => Promise<boolean>
   push: (root: string) => Promise<void>
-  fetch: (root: string, quiet?: boolean) => Promise<void>
+  fetch: (root: string, source?: GitFetchSource) => Promise<void>
   forcePush: (root: string, onRetry?: () => void) => Promise<boolean>
   fetchBranch: (root: string, target: GitBranchTarget) => Promise<boolean>
   pullBranch: (root: string, target: GitBranchTarget) => Promise<boolean>
@@ -873,11 +874,11 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
   push: async (root) => {
     await pushMutation(root, api.gitPush)
   },
-  fetch: async (root, quiet = false) => {
-    if (quiet) {
+  fetch: async (root, source) => {
+    if (source === 'background') {
       if (get().busy || get().isIndexPending(root)) return
       try {
-        await api.gitFetch(root, undefined, true)
+        await api.gitFetch(root, source)
         const before = useTabs.getState().diffEpoch[root] ?? 0
         get().invalidateBranches(root)
         await Promise.allSettled([get().refresh(root, true), get().loadBranches(root, true)])
@@ -887,7 +888,7 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
         // Keep background fetch failures out of the UI while retaining the software failure.
         logGitError(error, root, t('git.fetchBranch'))
       }
-    } else await fetchRepository(root)
+    } else await fetchRepository(root, source)
   },
   forcePush: (root, onRetry) => pushMutation(root, api.gitForcePush, undefined, onRetry),
   fetchBranch: (root, target) =>
@@ -924,10 +925,19 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
     ),
 }))
 
-export function fetchRepository(root: string) {
-  return branchMutation(root, 'fetch', () => api.gitFetch(root), true, false, undefined, {
-    condition: 'FETCH',
-  })
+export function fetchRepository(root: string, source?: 'refresh') {
+  return branchMutation(
+    root,
+    'fetch',
+    () => api.gitFetch(root, source),
+    true,
+    false,
+    (error) => {
+      if (source === 'refresh' && errorCode(error) === 'git.noRemote') return
+      reportGitError(error, root, gitOperationLabel('fetch', t))
+    },
+    { condition: 'FETCH' },
+  )
 }
 
 export function checkoutBranch(root: string, target: GitBranchTarget) {

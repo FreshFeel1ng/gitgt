@@ -13,6 +13,7 @@ it('shows only switches and leaves existing non-boolean Git modes unchanged unti
       'merge.log': '10',
       'merge.ff': 'only',
       'pull.rebase': 'merges',
+      'gitgt.fetchAllRemotes': 'false',
       'core.autocrlf': 'input',
     },
     aliases: [],
@@ -48,15 +49,16 @@ it('shows only switches and leaves existing non-boolean Git modes unchanged unti
     const kinds = controls.map((button) =>
       button.getAttribute('role') === 'switch' ? 'switch' : 'select',
     )
-    expect(kinds).toEqual(Array(11).fill('switch'))
+    expect(kinds).toEqual(Array(12).fill('switch'))
     expect(controls.map((button) => button.getAttribute('aria-checked'))).toEqual([
       'true',
       'true',
       'false',
       'true',
+      'false',
+      'false',
+      'false',
       'true',
-      'false',
-      'false',
       'true',
       'true',
       'false',
@@ -67,6 +69,16 @@ it('shows only switches and leaves existing non-boolean Git modes unchanged unti
       await saveAction!()
     })
     expect(save).toHaveBeenCalledExactlyOnceWith('fetch.prune', 'true', 'global')
+    save.mockClear()
+    const refreshFetchAll = host.querySelector<HTMLButtonElement>(
+      '[role="switch"][aria-label="Fetch all remotes on refresh"]',
+    )!
+    expect(refreshFetchAll.getAttribute('aria-checked')).toBe('true')
+    await act(async () => refreshFetchAll.click())
+    await act(async () => {
+      await saveAction!()
+    })
+    expect(save).toHaveBeenCalledExactlyOnceWith('gitgt.refreshFetchAll', 'false', 'global')
     const advanced = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
       (button) => button.textContent === 'Compatibility',
     )!

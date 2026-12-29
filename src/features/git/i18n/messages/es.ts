@@ -161,6 +161,7 @@ export const es: Record<string, string> = {
   'git.settings.mergeNoFf': 'Crear un commit incluso con avance rápido',
   'git.settings.pullRebase': 'Usar rebase por defecto en ramas de seguimiento',
   'git.settings.autoRefresh': 'Actualizar estado de Git automáticamente',
+  'git.settings.refreshFetchAll': 'Obtener de todos los remotos al actualizar',
   'git.settings.backgroundFetch': 'Obtener cambios remotos en segundo plano',
   'git.settings.disableSubmoduleRecursion': 'Ejecutar acciones de submódulos recursivamente',
   'git.settings.editGlobal': 'Archivo de configuración global',

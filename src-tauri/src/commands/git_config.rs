@@ -26,6 +26,7 @@ pub struct GitPreferences {
     pub fetch_all_remotes: bool,
     pub fetch_prune: bool,
     pub fetch_tags: bool,
+    pub refresh_fetch_all: bool,
     pub auto_refresh: bool,
     pub background_fetch: bool,
     pub disable_submodule_recursion: bool,
@@ -138,7 +139,7 @@ fn truth(value: &str, fallback: bool) -> bool {
         other => other.parse::<u32>().map(|v| v > 0).unwrap_or(fallback),
     }
 }
-const PREFERENCE_KEYS: &str = "^(merge\\.(log|ff)|pull\\.rebase|fetch\\.prune|submodule\\.recurse|gitgt\\.(mergeautocommit|autorefresh|backgroundfetch|disablesubmodulerecursion|fetchallremotes|fetchtags))$";
+const PREFERENCE_KEYS: &str = "^(merge\\.(log|ff)|pull\\.rebase|fetch\\.prune|submodule\\.recurse|gitgt\\.(mergeautocommit|refreshfetchall|autorefresh|backgroundfetch|disablesubmodulerecursion|fetchallremotes|fetchtags))$";
 fn config_values(file: Option<&Path>, root: Option<&str>) -> AppResult<HashMap<String, String>> {
     let args = if root.is_some() {
         vec!["config", "--null", "--get-regexp", PREFERENCE_KEYS]
@@ -189,6 +190,7 @@ fn from_values(values: &HashMap<String, String>, fallback: &GitPreferences) -> G
         fetch_all_remotes: boolean("gitgt.fetchallremotes", fallback.fetch_all_remotes),
         fetch_prune: boolean("fetch.prune", fallback.fetch_prune),
         fetch_tags: boolean("gitgt.fetchtags", fallback.fetch_tags),
+        refresh_fetch_all: boolean("gitgt.refreshfetchall", fallback.refresh_fetch_all),
         background_fetch: boolean("gitgt.backgroundfetch", fallback.background_fetch),
         disable_submodule_recursion: if values.contains_key("gitgt.disablesubmodulerecursion") {
             boolean(
@@ -257,6 +259,7 @@ fn option(key: &str, enabled: bool) -> AppResult<(&'static str, &'static str)> {
         "fetchAllRemotes" => ("gitgt.fetchAllRemotes", enabled),
         "fetchPrune" => ("fetch.prune", enabled),
         "fetchTags" => ("gitgt.fetchTags", enabled),
+        "refreshFetchAll" => ("gitgt.refreshFetchAll", enabled),
         "autoRefresh" => ("gitgt.autoRefresh", enabled),
         "backgroundFetch" => ("gitgt.backgroundFetch", enabled),
         "disableSubmoduleRecursion" => ("gitgt.disableSubmoduleRecursion", enabled),
@@ -511,6 +514,7 @@ mod tests {
                 "fetchAllRemotes": true,
                 "fetchPrune": false,
                 "fetchTags": false,
+                "refreshFetchAll": true,
                 "autoRefresh": true,
                 "backgroundFetch": true,
                 "disableSubmoduleRecursion": false,
@@ -524,7 +528,7 @@ mod tests {
     fn project_choices_override_inherited_global_options_without_rewriting_them() {
         let repo = super::super::git_test_repo::TestRepo::new();
         let global = repo.root.join("isolated-global");
-        let contents = "[fetch]\n prune = true\n[gitgt]\n fetchAllRemotes = false\n[merge]\n log = 25\n[pull]\n rebase = merges\n";
+        let contents = "[fetch]\n prune = true\n[gitgt]\n fetchAllRemotes = false\n refreshFetchAll = false\n[merge]\n log = 25\n[pull]\n rebase = merges\n";
         std::fs::write(&global, contents).unwrap();
         let inherited = from_values(
             &config_values(Some(&global), Some(repo.path())).unwrap(),
@@ -532,14 +536,18 @@ mod tests {
         );
         assert!(inherited.fetch_prune && inherited.merge_log && inherited.pull_rebase);
         assert!(!inherited.fetch_all_remotes);
+        assert!(!inherited.refresh_fetch_all);
         repo.git(&["config", "--local", "fetch.prune", "false"]);
         repo.git(&["config", "--local", "gitgt.fetchAllRemotes", "true"]);
+        let (key, value) = option("refreshFetchAll", true).unwrap();
+        repo.git(&["config", "--local", key, value]);
         let chosen = from_values(
             &config_values(Some(&global), Some(repo.path())).unwrap(),
             &GitPreferences::default(),
         );
         assert!(!chosen.fetch_prune);
         assert!(chosen.fetch_all_remotes && chosen.merge_log && chosen.pull_rebase);
+        assert!(chosen.refresh_fetch_all);
         assert_eq!(std::fs::read_to_string(&global).unwrap(), contents);
     }
 
@@ -555,7 +563,7 @@ mod tests {
         let preferences = read_preferences(Some(&path)).unwrap();
         assert!(preferences.merge_log && preferences.pull_rebase);
         assert!(!preferences.merge_no_ff && !preferences.auto_refresh);
-        assert!(preferences.background_fetch);
+        assert!(preferences.background_fetch && preferences.refresh_fetch_all);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         let (key, value) = option("backgroundFetch", false).unwrap();
         assert!(
@@ -564,6 +572,14 @@ mod tests {
                 .0
         );
         assert!(!read_preferences(Some(&path)).unwrap().background_fetch);
+        let (key, setting) = option("refreshFetchAll", false).unwrap();
+        assert!(
+            global_git(&["config", "--global", key, setting], Some(&path))
+                .unwrap()
+                .0
+        );
+        let updated = read_preferences(Some(&path)).unwrap();
+        assert!(!updated.refresh_fetch_all && updated.fetch_all_remotes);
         assert_eq!(super::value("merge.ff", Some(&path)).unwrap(), "only");
         assert_eq!(super::value("merge.log", Some(&path)).unwrap(), "25");
         assert_eq!(super::value("pull.rebase", Some(&path)).unwrap(), "merges");

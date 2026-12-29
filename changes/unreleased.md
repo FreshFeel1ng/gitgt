@@ -20,7 +20,7 @@
 - Keep retries on their original task or project settings, isolate queued attachments and ACP replies, and retain pending text on stop.
 - Test the selected model without a silent fallback. Refresh saved provider models from their own endpoint and ignore stale form results.
 
-- Double-click MeiMei to change expression, refresh and fetch with AI on or off. MeiMei lands softly after each hop and resumes interrupted motion from the current pose. A light arcs between the footer and chat when toggling the conversation.
+- By default, clicking Refresh in the workspace or double-clicking MeiMei now refreshes local status and fetches from all remotes. Turn off **Fetch all remotes on refresh** in Git Configuration for local refresh only. Double-clicking also changes MeiMei’s expression, even with AI off. MeiMei lands softly after each hop and resumes interrupted motion from the current pose. A light arcs between the footer and chat when toggling the conversation.
 
 - Rename AI results and suggestions to AI check. Compare only committed branch differences and report identical content locally.
 

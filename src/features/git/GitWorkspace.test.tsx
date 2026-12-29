@@ -157,6 +157,9 @@ beforeEach(() => {
   })
   useGit.setState({
     busy: null,
+    projectPreferences: {
+      [root]: { ...useGit.getState().preferences, backgroundFetch: false, fetchAllRemotes: false },
+    },
     pendingActionTriggers: 0,
     pendingActionPrompts: 0,
     statuses: {
@@ -218,6 +221,11 @@ beforeEach(() => {
     'loadProjectPreferences',
   ] as const)
     vi.spyOn(useGit.getState(), method).mockResolvedValue(undefined)
+  vi.spyOn(api, 'gitActions').mockResolvedValue({
+    revision: 'test',
+    actions: [],
+    showOutput: false,
+  })
   vi.spyOn(api, 'gitBranchTip').mockResolvedValue(head)
   vi.spyOn(api, 'gitBranchPage').mockImplementation(async () => ({
     ...useGit.getState().branches[root]!,
@@ -614,6 +622,7 @@ it('executes cherry-pick from its options without a second prompt', async () => 
 })
 it('refreshes only the active visible focused project and cancels scheduling on unmount', async () => {
   vi.useFakeTimers()
+  const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')
   vi.spyOn(document, 'hasFocus').mockReturnValue(true)
   useSettings.setState({ gitAutoRefresh: true })
   await act(async () =>
@@ -636,25 +645,51 @@ it('refreshes only the active visible focused project and cancels scheduling on 
   vi.mocked(document.hasFocus).mockReturnValue(true)
   await act(async () => window.dispatchEvent(new Event('focus')))
   expect(refresh).toHaveBeenCalledTimes(3)
+  expect(fetch).not.toHaveBeenCalled()
 })
 
-it('invalidates the selected preview on explicit refresh even when status and branch tips are unchanged', async () => {
-  vi.useFakeTimers()
-  const status = useGit.getState().statuses[root]
-  const bump = vi.spyOn(useTabs.getState(), 'bump')
-  await act(async () =>
-    renderer.render(
-      <GitWorkspace root={root} name="Repo" onWorktree={() => {}} onSettings={() => {}} />,
-    ),
-  )
-  await act(async () => {
-    host.querySelector<HTMLButtonElement>('[data-git-action="refresh"]')!.click()
-    await vi.advanceTimersByTimeAsync(500)
-  })
-  expect(bump).toHaveBeenCalledWith(root)
-  expect(useGit.getState().statuses[root]).toBe(status)
-  expect(useGit.getState().refresh).toHaveBeenCalledTimes(2)
-})
+it.each(['toolbar', 'menu', 'mascot'])(
+  'shares the Fetch All preference and preserves local refresh from the %s',
+  async (source) => {
+    vi.useFakeTimers()
+    const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')
+    const status = useGit.getState().statuses[root]
+    const bump = vi.spyOn(useTabs.getState(), 'bump')
+    await act(async () =>
+      renderer.render(
+        <GitWorkspace root={root} name="Repo" onWorktree={() => {}} onSettings={() => {}} />,
+      ),
+    )
+    const trigger = () => {
+      if (source === 'toolbar')
+        host.querySelector<HTMLButtonElement>('[data-git-action="refresh"]')!.click()
+      else if (source === 'menu')
+        window.dispatchEvent(new CustomEvent('gitgt:git-action', { detail: 'refresh' }))
+      else currentMascotProject()!.refreshAndFetch()
+    }
+    await act(async () => {
+      trigger()
+      expect(fetch).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(bump).toHaveBeenCalledWith(root)
+    expect(fetch.mock.calls).toEqual([[root, 'refresh']])
+    expect(bump.mock.invocationCallOrder[0]).toBeLessThan(fetch.mock.invocationCallOrder[0])
+    expect(useGit.getState().statuses[root]).toBe(status)
+    expect(useGit.getState().refresh).toHaveBeenCalledTimes(2)
+    bump.mockClear()
+    await act(async () => {
+      trigger()
+      // Recheck the current choice even when the setting changed during a pending local read.
+      const prefs = useGit.getState().projectPreferences[root]!
+      useGit.setState({ projectPreferences: { [root]: { ...prefs, refreshFetchAll: false } } })
+      await vi.advanceTimersByTimeAsync(500)
+    })
+    expect(useGit.getState().refresh).toHaveBeenCalledTimes(3)
+    expect(bump).toHaveBeenCalledExactlyOnceWith(root)
+    expect(fetch).toHaveBeenCalledOnce()
+  },
+)
 
 it('places sidebar Tags below All branches and keeps toolbar Add/Remove distinct', async () => {
   await act(async () =>
@@ -816,6 +851,12 @@ it.each(['merge', 'cherry-pick', 'rebase', 'revert', 'am'] as const)(
 
 it('queues an explicit refresh requested while an earlier refresh is pending', async () => {
   vi.useFakeTimers()
+  let finish!: (output: string) => void
+  const fetch = vi.spyOn(api, 'gitFetch').mockReturnValue(
+    new Promise<string>((resolve) => {
+      finish = resolve
+    }),
+  )
   await act(async () =>
     renderer.render(
       <GitWorkspace root={root} name="Demo" onWorktree={() => {}} onSettings={() => {}} />,
@@ -829,13 +870,24 @@ it('queues an explicit refresh requested while an earlier refresh is pending', a
   await act(async () => button.click())
   await act(async () => vi.advanceTimersByTimeAsync(500))
   expect(refresh).toHaveBeenCalledTimes(initialCalls + 2)
+  expect(fetch).not.toHaveBeenCalled()
   await act(async () => vi.advanceTimersByTimeAsync(500))
   expect(useTabs.getState().diffEpoch[root]).toBe(epoch + 1)
+  expect(fetch.mock.calls).toEqual([[root, 'refresh']])
+  expect(button.disabled).toBe(true)
+  await act(async () => {
+    button.click()
+    currentMascotProject()!.refreshAndFetch()
+    finish('')
+    await vi.advanceTimersByTimeAsync(600)
+  })
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(button.disabled).toBe(false)
 })
 
 it('runs a single Fetch after the queued companion refresh and skips stale projects', async () => {
   vi.useFakeTimers()
-  const fetch = vi.spyOn(useGit.getState(), 'fetch').mockResolvedValue(undefined)
+  const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')
   await act(async () =>
     renderer.render(
       <GitWorkspace root={root} name="Demo" onWorktree={() => {}} onSettings={() => {}} />,
@@ -853,8 +905,17 @@ it('runs a single Fetch after the queued companion refresh and skips stale proje
   expect(refresh).toHaveBeenCalledTimes(initialCalls + 2)
   expect(fetch).not.toHaveBeenCalled()
   await act(async () => vi.advanceTimersByTimeAsync(500))
-  expect(fetch.mock.calls).toEqual([[root]])
-  await act(async () => currentMascotProject()!.refreshAndFetch())
+  expect(fetch.mock.calls).toEqual([[root, 'refresh']])
+  await act(async () => {
+    button.click()
+    useWorkspace.setState({ activeRootId: '/other' })
+    await vi.advanceTimersByTimeAsync(600)
+  })
+  expect(fetch).toHaveBeenCalledOnce()
+  await act(async () => {
+    useWorkspace.setState({ activeRootId: root })
+    currentMascotProject()!.refreshAndFetch()
+  })
   await act(async () => renderer.render(null))
   await act(async () => vi.advanceTimersByTimeAsync(600))
   expect(fetch).toHaveBeenCalledOnce()

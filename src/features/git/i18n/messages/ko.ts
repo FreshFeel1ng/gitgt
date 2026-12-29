@@ -157,6 +157,7 @@ export const ko: Record<string, string> = {
   'git.settings.mergeNoFf': '빨리 감기 병합에서도 새 커밋 생성',
   'git.settings.pullRebase': '추적 브랜치에서 기본적으로 병합 대신 리베이스',
   'git.settings.autoRefresh': 'Git 상태 자동 새로 고침',
+  'git.settings.refreshFetchAll': '새로 고침 시 모든 원격에서 가져오기',
   'git.settings.backgroundFetch': '백그라운드에서 원격 변경 가져오기',
   'git.settings.disableSubmoduleRecursion': '하위 모듈 작업 재귀 실행',
   'git.settings.editGlobal': '전역 Git 설정 파일',

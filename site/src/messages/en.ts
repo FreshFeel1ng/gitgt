@@ -1,7 +1,7 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Chat per worktree and pick models by task. The optional AI assistant asks before each write. Tab accepts drafts based on staged changes first. Review risks, compare branches and resolve conflicts. Chat and border effects respect reduced motion. Double-click MeiMei to refresh and fetch.',
+    'Chat per worktree and pick models by task. The optional AI assistant asks before each write. Tab accepts drafts based on staged changes first. Review risks, compare branches and resolve conflicts. Chat and border effects respect reduced motion. By default, clicking Refresh or double-clicking MeiMei fetches from all remotes. Turn this off in Git Configuration.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
     'System WebView and Git, on-demand views, frame-batched resizing, virtual lists and bounded, cancellable reads. Idle projects release data while writes finish. Images skip text diffs.',

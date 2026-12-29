@@ -160,6 +160,8 @@ export const ru: Record<string, string> = {
   'git.settings.mergeNoFf': 'Создать коммит даже при fast-forward',
   'git.settings.pullRebase': 'Использовать rebase по умолчанию для отслеживаемых веток',
   'git.settings.autoRefresh': 'Автоматически обновлять состояние Git',
+  'git.settings.refreshFetchAll':
+    'При обновлении получать изменения из всех удалённых репозиториев',
   'git.settings.backgroundFetch': 'Получать данные удалённых репозиториев в фоне',
   'git.settings.disableSubmoduleRecursion': 'Выполнять действия с подмодулями рекурсивно',
   'git.settings.editGlobal': 'Глобальная конфигурация Git',

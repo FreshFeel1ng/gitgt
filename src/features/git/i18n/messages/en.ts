@@ -161,6 +161,7 @@ export const en: Record<string, string> = {
   'git.settings.mergeNoFf': 'Create new commit even if fast-forward merge',
   'git.settings.pullRebase': 'Use rebase instead of merge by default for tracked branches',
   'git.settings.autoRefresh': 'Automatically refresh Git status',
+  'git.settings.refreshFetchAll': 'Fetch all remotes on refresh',
   'git.settings.backgroundFetch': 'Fetch remotes in the background',
   'git.settings.disableSubmoduleRecursion': 'Perform submodule actions recursively',
   'git.settings.editGlobal': 'Global Git config',
