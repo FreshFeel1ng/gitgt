@@ -451,6 +451,36 @@ it('preserves open screenshots, focus and FAQ state while downloads arrive and t
   expect(fetch).toHaveBeenCalledTimes(requests)
 })
 
+it.each([404, 503])('releases failed downloads and handles GitHub HTTP %s', async (status) => {
+  const cancelled: number[] = []
+  const failure = (code: number) =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled.push(code)
+        },
+      }),
+      { status: code },
+    )
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      if (url.endsWith('downloads.json')) return Response.json({ version: null, assets: [] })
+      if (url.endsWith('/api/github-release')) return failure(502)
+      if (url.endsWith('/releases/latest')) return failure(status)
+      return Response.json({ stargazers_count: 1 })
+    }),
+  )
+  dispose = (await import('./main')).disposeWebsite
+  await vi.waitFor(() =>
+    expect(document.querySelector('.release-state')?.textContent).toContain(
+      status === 404 ? '尚未发布安装包' : '下载列表暂时无法加载',
+    ),
+  )
+  expect(cancelled).toEqual([502, status])
+  expect(Boolean(document.querySelector('[data-retry]'))).toBe(status !== 404)
+})
+
 it('cancels release reads with the page and avoids starting a fallback', async () => {
   let release: AbortSignal | undefined
   const fetch = vi.fn(async (url: string, { signal }: RequestInit) => {

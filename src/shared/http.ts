@@ -16,7 +16,11 @@ export async function withTimeout<T>(
   }
 }
 export async function readLimitedJson(response: Response, maximumBytes: number): Promise<unknown> {
-  if (!response.ok || !response.body) throw new Error(`Request failed: ${response.status}`)
+  if (!response.ok || !response.body) {
+    // Do not keep streaming an error page or let cleanup mask its HTTP status.
+    void response.body?.cancel().catch(() => {})
+    throw new Error(`Request failed: ${response.status}`)
+  }
   const reader = response.body.getReader(),
     chunks: Uint8Array[] = []
   let size = 0

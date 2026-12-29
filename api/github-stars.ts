@@ -42,7 +42,8 @@ export default async function githubStars(request: IncomingMessage, response: Se
     const count = data.stargazers_count
     if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0)
       throw new Error('Invalid count')
-    if (controller.signal.aborted) return
+    if (disconnected) return
+    if (controller.signal.aborted) throw new Error('Timed out')
     response.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60')
     response.statusCode = 200
     response.end(JSON.stringify({ stargazers_count: count }))

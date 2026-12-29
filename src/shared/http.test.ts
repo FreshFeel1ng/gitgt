@@ -1,5 +1,14 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { readLimitedJson, withTimeout } from './http'
+it.each([403, 404, 503])('cancels the body and preserves HTTP %s', async (status) => {
+  const cancel = vi.fn().mockRejectedValue(new Error('stream closed'))
+  const body = new ReadableStream<Uint8Array>({ cancel })
+  await expect(readLimitedJson(new Response(body, { status }), 100)).rejects.toThrow(
+    `Request failed: ${status}`,
+  )
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(body.locked).toBe(false)
+})
 it('bounds JSON while streaming and cancels an oversized body', async () => {
   expect(await readLimitedJson(new Response('{"valid":true}'), 100)).toEqual({ valid: true })
   let cancelled = false

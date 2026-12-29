@@ -93,3 +93,22 @@ it('returns an unavailable response on timeout instead of leaving the connection
   expect(output.read().status).toBe(503)
   expect(output.response.listenerCount('close')).toBe(0)
 })
+
+it.each(['timeout', 'disconnect'])('ignores a late Star count after %s', async (reason) => {
+  vi.useFakeTimers()
+  let finish!: (response: Response) => void
+  const upstream = new Promise<Response>((resolve) => (finish = resolve))
+  vi.stubGlobal('fetch', vi.fn().mockReturnValue(upstream))
+  const output = result()
+  const pending = githubStars({ method: 'GET' } as IncomingMessage, output.response)
+  if (reason === 'timeout') await vi.advanceTimersByTimeAsync(5000)
+  else output.response.emit('close')
+  finish(Response.json({ stargazers_count: 12 }))
+  await pending
+  expect(output.response.listenerCount('close')).toBe(0)
+  expect(output.read().headers['Cache-Control']).toBe('no-store')
+  if (reason === 'timeout') {
+    expect(output.read().status).toBe(503)
+    expect(JSON.parse(output.read().body)).toEqual({ error: 'unavailable' })
+  } else expect(output.read().body).toBe('')
+})

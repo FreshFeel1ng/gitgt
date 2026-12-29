@@ -397,7 +397,6 @@ async function jsonRequest(url: string, signal: AbortSignal): Promise<unknown> {
     credentials: 'omit',
     headers: { Accept: 'application/json' },
   })
-  if (!response.ok) throw new Error(`Release request failed: ${response.status}`)
   return readLimitedJson(response, 512 * 1024)
 }
 async function loadDownloads(): Promise<void> {

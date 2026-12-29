@@ -29,7 +29,9 @@ export async function publishedDownloads(
     }
   }
   try {
-    return current(githubRelease(await request(), repository))
+    const release = githubRelease(await request(), repository)
+    // A release may be visible before its installers finish uploading.
+    return snapshot.assets.length && !release.assets.length ? snapshot : current(release)
   } catch (error) {
     if (snapshot.version || (error instanceof Error && error.message.endsWith('404')))
       return snapshot

@@ -10,6 +10,31 @@ it('replaces a stale static snapshot after a tag-only release without a site dep
   )
   expect(result.version).toBe('1.1.0')
 })
+it.each(['1.0.0', '1.1.0'])(
+  'keeps usable downloads while %s has no installers',
+  async (version) => {
+    const repository = 'owner/repo'
+    const snapshot = {
+      ...EMPTY_DOWNLOADS,
+      version: '1.0.0',
+      assets: [
+        {
+          name: 'GitGT.dmg',
+          url: 'https://github.com/owner/repo/releases/download/v1.0.0/GitGT.dmg',
+          platform: 'macos' as const,
+          format: 'DMG',
+          architecture: 'Universal',
+          size: 100,
+        },
+      ],
+    }
+    const result = await publishedDownloads(snapshot, repository, async () => ({
+      tag_name: 'v' + version,
+      assets: [{ name: 'latest.json', size: 100 }],
+    }))
+    expect(result).toBe(snapshot)
+  },
+)
 it('keeps local acceptance offline and preserves valid published metadata on rate limits', async () => {
   const request = vi.fn().mockRejectedValue(new Error('Release request failed: 403'))
   const snapshot = { ...EMPTY_DOWNLOADS, version: '1.0.0' }
