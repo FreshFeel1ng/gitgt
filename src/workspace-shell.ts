@@ -119,8 +119,12 @@ export class WorkspaceShell {
         'Dismiss open dialogs and Git Action prompts before installing the update',
       )
   }
-  initialize(value: unknown) {
+  private cancelOpening() {
     this.openEpoch++
+    this.openingRoot = undefined
+  }
+  initialize(value: unknown) {
+    this.cancelOpening()
     this.state = normalizeWorkspace(value)
     this.persisted = structuredClone(this.state)
     if (native)
@@ -181,7 +185,7 @@ export class WorkspaceShell {
       this.options.navigate('welcome')
     }
     if (this.openingRoot && removedTabs.some((tab) => tab.root === this.openingRoot))
-      this.openEpoch++
+      this.cancelOpening()
     for (const tab of removedTabs) {
       void this.releaseRoot(tab.root)
       this.gitModule?.forgetGitRepository(tab.root)
@@ -283,30 +287,7 @@ export class WorkspaceShell {
     await this.waitForIdle()
     if (this.disposed) return
     const removing = new Set(roots)
-    const closed = this.state.tabs.filter((tab) => removing.has(tab.root))
-    if (!closed.length) return
-    const activeClosed = this.activeRoot !== null && removing.has(this.activeRoot)
-    if (activeClosed) this.unmountGit()
-    this.openEpoch++
-    this.state = { ...this.state, tabs: this.state.tabs.filter((tab) => !removing.has(tab.root)) }
-    for (const tab of closed) {
-      await this.releaseRoot(tab.root)
-      this.gitModule?.forgetGitRepository(tab.root)
-    }
-    if (this.disposed) return
-    if (activeClosed) {
-      this.activeRoot = null
-      const sameGroup = this.state.tabs.filter((tab) => tab.groupId === this.state.activeGroupId)
-      const next =
-        lastUsedOpenRepository({ ...this.state, tabs: sameGroup }) ??
-        lastUsedOpenRepository(this.state)
-      if (next) {
-        await this.open(next)
-        return
-      }
-      this.options.navigate('welcome')
-    }
-    await this.save(this.state)
+    await this.closeSelectedTabs(this.state.tabs.filter((tab) => removing.has(tab.root)))
   }
   private async confirmFolderDeletion(repositories: Repository[]): Promise<boolean> {
     if (this.disposed) return false
@@ -377,12 +358,10 @@ export class WorkspaceShell {
     host.querySelectorAll<HTMLElement>('[data-group]').forEach((el) => {
       el.addEventListener('click', () => {
         this.state.activeGroupId = el.dataset.group!
-        const groupTabs = this.state.tabs.filter(
-          (repo) => repo.groupId === this.state.activeGroupId,
-        )
-        const next = lastUsedOpenRepository({ ...this.state, tabs: groupTabs })
+        const next = this.lastUsedInGroup(this.state.activeGroupId)
         if (next) void this.open(next)
         else {
+          this.cancelOpening()
           if (page === 'repository') {
             this.unmountGit()
             this.activeRoot = null
@@ -666,64 +645,55 @@ export class WorkspaceShell {
         return this.t('无法验证工作区')
     }
   }
+  private lastUsedInGroup(groupId: string) {
+    const tabs = this.state.tabs.filter((tab) => tab.groupId === groupId)
+    return lastUsedOpenRepository({ ...this.state, tabs })
+  }
+  private async closeSelectedTabs(
+    closed: Repository[],
+    replacement: () => Repository | null | undefined = () =>
+      this.lastUsedInGroup(this.state.activeGroupId) ?? lastUsedOpenRepository(this.state),
+  ) {
+    if (!closed.length) return
+    const roots = new Set(closed.map((tab) => tab.root))
+    if (this.openingRoot && roots.has(this.openingRoot)) this.cancelOpening()
+    const epoch = this.openEpoch
+    const activeClosed = this.activeRoot !== null && roots.has(this.activeRoot)
+    const selectNext = activeClosed && !this.openingRoot
+    if (activeClosed) {
+      this.unmountGit()
+      this.activeRoot = null
+    }
+    this.state = { ...this.state, tabs: this.state.tabs.filter((tab) => !roots.has(tab.root)) }
+    for (const tab of closed) {
+      await this.releaseRoot(tab.root)
+      this.gitModule?.forgetGitRepository(tab.root)
+    }
+    if (this.disposed) return
+    if (selectNext && epoch === this.openEpoch) {
+      const next = replacement()
+      if (next) {
+        await this.open(next)
+        // A successful open saves both changes. A missing or superseded target may save neither.
+        if (this.disposed || this.activeRoot) return
+      } else this.options.navigate('welcome')
+    }
+    await this.save(this.state)
+  }
   async closeTab(id: string) {
     // Switching views is asynchronous; closing must not revoke a running mutation.
     await this.waitForIdle()
     if (this.disposed) return
-    this.openEpoch++
-    const repo = this.state.tabs.find((t) => t.id === id)
-    if (!repo) return
-    if (this.activeRoot === repo.root) this.unmountGit()
-    this.state = { ...this.state, tabs: this.state.tabs.filter((t) => t.id !== id) }
-    await this.releaseRoot(repo.root)
-    if (this.disposed) return
-    if (this.gitModule) this.gitModule.forgetGitRepository(repo.root)
-    if (this.activeRoot === repo.root) {
-      this.activeRoot = null
-      const next = lastUsedOpenRepository({
-        ...this.state,
-        tabs: this.state.tabs.filter((tab) => tab.groupId === repo.groupId),
-      })
-      if (next) {
-        await this.open(next)
-        return
-      }
-      this.options.navigate('welcome')
-    }
-    await this.save(this.state)
+    const repo = this.state.tabs.find((tab) => tab.id === id)
+    if (repo) await this.closeSelectedTabs([repo], () => this.lastUsedInGroup(repo.groupId))
   }
   async closeGroupTabs(id: string) {
     await this.waitForIdle()
     if (this.disposed) return
     const closed = this.state.tabs.filter((tab) => tab.groupId === id)
     if (!closed.length) return
-    const activeClosed = closed.some((tab) => tab.root === this.activeRoot)
-    if (activeClosed) this.unmountGit()
-    const epoch = ++this.openEpoch
-    this.state = {
-      ...this.state,
-      tabs: this.state.tabs.filter((tab) => tab.groupId !== id),
-      activeGroupId: this.state.activeGroupId === id ? 'default' : this.state.activeGroupId,
-    }
-    for (const tab of closed) {
-      await this.releaseRoot(tab.root)
-      this.gitModule?.forgetGitRepository(tab.root)
-    }
-    if (this.disposed) return
-    if (activeClosed && epoch === this.openEpoch) {
-      this.activeRoot = null
-      const next =
-        lastUsedOpenRepository({
-          ...this.state,
-          tabs: this.state.tabs.filter((tab) => tab.groupId === this.state.activeGroupId),
-        }) ?? lastUsedOpenRepository(this.state)
-      if (next) {
-        await this.open(next)
-        return
-      }
-      this.options.navigate('welcome')
-    }
-    await this.save(this.state)
+    if (this.state.activeGroupId === id) this.state = { ...this.state, activeGroupId: 'default' }
+    await this.closeSelectedTabs(closed)
   }
   private releaseRoot(root: string): Promise<void> {
     const pending = this.closingRoots.get(root)
@@ -904,25 +874,7 @@ export class WorkspaceShell {
     if (this.disposed) return
     const ids = new Set(repositoryTabsToClose(this.state, id, side))
     const closed = this.state.tabs.filter((tab) => ids.has(tab.id))
-    const activeClosed = closed.some((tab) => tab.root === this.activeRoot)
-    if (activeClosed) this.unmountGit()
-    const epoch = ++this.openEpoch
-    this.state = { ...this.state, tabs: this.state.tabs.filter((tab) => !ids.has(tab.id)) }
-    for (const tab of closed) {
-      await this.releaseRoot(tab.root)
-      this.gitModule?.forgetGitRepository(tab.root)
-    }
-    if (this.disposed) return
-    if (activeClosed && epoch === this.openEpoch) {
-      this.activeRoot = null
-      const keep = this.state.tabs.find((tab) => tab.id === id)
-      if (keep) {
-        await this.open(keep)
-        return
-      }
-      this.options.navigate('welcome')
-    }
-    await this.save(this.state)
+    await this.closeSelectedTabs(closed, () => this.state.tabs.find((tab) => tab.id === id))
   }
   private async cloneDialog() {
     const groupId = this.state.activeGroupId
@@ -1175,7 +1127,7 @@ export class WorkspaceShell {
   }
   dispose() {
     this.disposed = true
-    this.openEpoch++
+    this.cancelOpening()
     this.unmountGit()
     this.closeDialog()
     this.grants.clear()

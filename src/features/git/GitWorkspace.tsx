@@ -41,7 +41,13 @@ import {
   type GitCleanupKind,
 } from './lib/ipc'
 import { useWorkspace } from './store/workspace'
-import { useGit, branchMutation, checkoutBranch, projectPreferencesPending } from './store/git'
+import {
+  useGit,
+  branchMutation,
+  canRefreshInBackground,
+  checkoutBranch,
+  projectPreferencesPending,
+} from './store/git'
 import { useTaskStore } from './store/tasks'
 import { useUi } from './store/ui'
 import { useT, useLocale } from './i18n'
@@ -111,14 +117,13 @@ async function fetchRepositoryIfDue(root: string) {
   if (
     !preferences.backgroundFetch ||
     projectPreferencesPending(root) ||
-    git.busy ||
+    !canRefreshInBackground(root) ||
     !isWindowForeground() ||
     Date.now() - (recentFetch.get(root) ?? 0) <= 15 * 60 * 1000
   )
     return false
   recentFetch.set(root, Date.now())
-  await git.fetch(root, 'background')
-  return true
+  return git.fetch(root, 'background')
 }
 const sidebarNavigation = new Map<
   string,
@@ -729,13 +734,13 @@ export function GitWorkspace({
         )
     }
     const refresh = async () => {
-      if (!alive || reading || useGit.getState().busy || !activeWindow) {
+      if (!alive || reading || !activeWindow || !canRefreshInBackground(root)) {
         schedule()
         return
       }
       reading = true
-      const fetched = await fetchRepositoryIfDue(root)
-      if (!fetched && alive && activeWindow)
+      const refreshed = await fetchRepositoryIfDue(root)
+      if (!refreshed && alive && activeWindow && canRefreshInBackground(root))
         await Promise.allSettled([
           autoRefresh ? useGit.getState().refresh(root, true) : Promise.resolve(),
           useGit.getState().loadBranches(root, true),

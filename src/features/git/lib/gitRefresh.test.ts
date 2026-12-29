@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import * as native from '../../../lib/api'
+import * as logApi from '../../../lib/error-log-api'
 import { api, type GitBranches, type GitStatus } from './ipc'
 import { branchMutation, commitIdentity, projectPreferencesPending, useGit } from '../store/git'
 import { useTabs } from '../store/tabs'
@@ -84,15 +85,25 @@ it('keeps saved preferences when a project settings read started before the save
   expect(useGit.getState().projectPreferences[root]).toBe(saved)
 })
 
-it.each([false, true])(
-  'discards background fetch results after releasing a view (reopened: %s)',
-  async (reopen) => {
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  'discards background fetch results after releasing a view (reopened: %s, failed: %s)',
+  async (reopen, failed) => {
     useWorkspace.setState({
       roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
       activeRootId: root,
     })
     const pending = deferred<string>()
-    vi.spyOn(api, 'gitFetch').mockReturnValue(pending.promise)
+    vi.spyOn(logApi, 'recordErrorLog').mockImplementation(() => {})
+    vi.spyOn(api, 'gitFetch').mockImplementation(async () => {
+      await pending.promise
+      if (failed) throw new Error('remote offline')
+      return ''
+    })
     const refresh = vi.spyOn(useGit.getState(), 'refresh').mockResolvedValue(undefined)
     const branches = vi.spyOn(useGit.getState(), 'loadBranches').mockResolvedValue(undefined)
     const fetch = useGit.getState().fetch(root, 'background')
@@ -269,30 +280,60 @@ it('keeps refresh, background and standalone Fetch requests distinct at the nati
   ])
 })
 
-it('reloads history after background fetch even when only tag metadata changed', async () => {
-  useWorkspace.setState({
-    roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
-    activeRootId: root,
-  })
-  const branches: GitBranches = { current: 'main', detached: false, branches: [] }
-  useGit.setState({
-    busy: null,
-    indexPending: {},
-    branches: { [root]: branches },
-    branchesAt: {},
-    branchesLoading: {},
-  })
-  useTabs.setState({ diffEpoch: { [root]: 0 } })
-  vi.spyOn(api, 'gitFetch').mockResolvedValue('')
-  vi.spyOn(api, 'gitBranches').mockResolvedValue(branches)
-  vi.spyOn(useGit.getState(), 'refresh').mockResolvedValue(undefined)
-  const bump = vi.spyOn(useTabs.getState(), 'bump')
-  await useGit.getState().fetch(root, 'background')
-  expect(bump).toHaveBeenCalledTimes(1)
-  expect(bump).toHaveBeenCalledWith(root)
-  expect(useGit.getState().branches[root]).toBe(branches)
-  expect(useGit.getState().busy).toBeNull()
-})
+it.each([
+  [false, false],
+  [false, true],
+  [true, false],
+  [true, true],
+])(
+  'reconciles status, refs and history once after background fetch (failed: %s, tags only: %s)',
+  async (failed, tagsOnly) => {
+    useWorkspace.setState({
+      roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
+      activeRootId: root,
+    })
+    const before: GitBranches = { current: 'main', detached: false, branches: [] }
+    const after: GitBranches = {
+      ...before,
+      branches: tagsOnly
+        ? []
+        : [
+            {
+              name: 'origin/main',
+              kind: 'remote',
+              sha: 'b'.repeat(40),
+              current: false,
+              upstream: '',
+              time: 2,
+              subject: 'updated by first remote',
+            },
+          ],
+    }
+    useGit.setState({
+      busy: null,
+      indexPending: {},
+      branches: { [root]: before },
+      branchesAt: {},
+      branchesLoading: {},
+    })
+    useTabs.setState({ diffEpoch: { [root]: 0 } })
+    const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')
+    if (failed) fetch.mockRejectedValueOnce(new Error('second remote offline'))
+    const log = vi.spyOn(logApi, 'recordErrorLog').mockImplementation(() => {})
+    const show = vi.spyOn(useUi.getState(), 'showGitFailure')
+    const branches = vi.spyOn(api, 'gitBranches').mockResolvedValue(after)
+    const refresh = vi.spyOn(useGit.getState(), 'refresh').mockResolvedValue(undefined)
+    const bump = vi.spyOn(useTabs.getState(), 'bump')
+    expect(await useGit.getState().fetch(root, 'background')).toBe(true)
+    expect(refresh).toHaveBeenCalledExactlyOnceWith(root, true)
+    expect(branches).toHaveBeenCalledOnce()
+    expect(bump).toHaveBeenCalledExactlyOnceWith(root)
+    expect(useGit.getState().branches[root]).toBe(tagsOnly ? before : after)
+    expect(useGit.getState().busy).toBeNull()
+    expect(log).toHaveBeenCalledTimes(failed ? 1 : 0)
+    expect(show).not.toHaveBeenCalled()
+  },
+)
 it('keeps the workspace interactive while an optional background fetch is pending', async () => {
   useWorkspace.setState({
     roots: [{ id: root, name: 'Refresh', isGitRepo: true }],

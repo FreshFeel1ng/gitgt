@@ -64,6 +64,10 @@ const refreshAgain = new Set<string>(),
   branchesAgain = new Set<string>(),
   branchMutationsInProgress = new Set<string>()
 const open = (root: string) => useWorkspace.getState().roots.some((item) => item.id === root)
+export function canRefreshInBackground(root: string) {
+  const git = useGit.getState()
+  return open(root) && !git.busy && !git.isIndexPending(root)
+}
 export const projectPreferencesPending = (root: string) =>
   Boolean(readEpochs.get(root)?.preferences)
 // View mount, settings dialogs and focus changes may read the same config concurrently.
@@ -307,7 +311,8 @@ type State = {
   pull: (root: string) => Promise<void>
   pullSelection: (root: string, request: GitPullSelection) => Promise<boolean>
   push: (root: string) => Promise<void>
-  fetch: (root: string, source?: GitFetchSource) => Promise<void>
+  /** Background calls report whether this tick's local reads were handled. */
+  fetch: (root: string, source?: GitFetchSource) => Promise<boolean>
   forcePush: (root: string, onRetry?: () => void) => Promise<boolean>
   fetchBranch: (root: string, target: GitBranchTarget) => Promise<boolean>
   pullBranch: (root: string, target: GitBranchTarget) => Promise<boolean>
@@ -911,26 +916,28 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
     await pushMutation(root, api.gitPush)
   },
   fetch: async (root, source) => {
-    if (source === 'background') {
-      if (!open(root) || get().busy || get().isIndexPending(root)) return
-      const epoch = readEpoch(root)
-      try {
-        await api.gitFetch(root, source)
-        if (!open(root) || epoch !== readEpochs.get(root)) return
-        const before = useTabs.getState().diffEpoch[root] ?? 0
-        get().invalidateBranches(root)
-        await Promise.allSettled([get().refresh(root, true), get().loadBranches(root, true)])
-        if (
-          open(root) &&
-          epoch === readEpochs.get(root) &&
-          (useTabs.getState().diffEpoch[root] ?? 0) === before
-        )
-          useTabs.getState().bump(root)
-      } catch (error) {
-        // Keep background fetch failures out of the UI while retaining the software failure.
-        if (errorCode(error) !== 'git.readCancelled') logGitError(error, root, t('git.fetchBranch'))
-      }
-    } else await fetchRepository(root, source)
+    if (source !== 'background') return fetchRepository(root, source)
+    if (!canRefreshInBackground(root)) return false
+    const epoch = readEpoch(root)
+    try {
+      await api.gitFetch(root, source)
+    } catch (error) {
+      const code = errorCode(error)
+      if (code === 'git.readCancelled' || code === 'git.noRemote') return false
+      // A later remote can fail after earlier refs or tags have already moved.
+      logGitError(error, root, t('git.fetchBranch'))
+    }
+    if (!open(root) || epoch !== readEpochs.get(root)) return false
+    const before = useTabs.getState().diffEpoch[root] ?? 0
+    get().invalidateBranches(root)
+    await Promise.allSettled([get().refresh(root, true), get().loadBranches(root, true)])
+    if (
+      open(root) &&
+      epoch === readEpochs.get(root) &&
+      (useTabs.getState().diffEpoch[root] ?? 0) === before
+    )
+      useTabs.getState().bump(root)
+    return true
   },
   forcePush: (root, onRetry) => pushMutation(root, api.gitForcePush, undefined, onRetry),
   fetchBranch: (root, target) =>

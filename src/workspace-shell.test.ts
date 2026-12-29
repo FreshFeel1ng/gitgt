@@ -1014,6 +1014,114 @@ describe('repository shell interactions', () => {
     expect(shell.activeRoot).toBe('/active')
     expect(navigate).not.toHaveBeenCalled()
   })
+  it.each(['tab', 'group', 'others', 'project'])(
+    'persists the closed tabs when the replacement folder is missing (%s)',
+    async (action) => {
+      const group = action === 'group' ? 'work' : 'default'
+      shell.initialize(state([repo('/gone'), repo('/active', group)], group))
+      shell.activeRoot = '/active'
+      render()
+      boundary.call.mockImplementation(async (command: string) => {
+        if (command === 'git_open_repository') throw new Error('Missing working tree')
+        if (command === 'shell_remove_repository') throw new Error('Project still in use')
+      })
+
+      if (action === 'tab') await shell.closeTab('/active')
+      else if (action === 'group') await shell.closeGroupTabs(group)
+      else {
+        const target = action === 'others' ? '/gone' : '/active'
+        const label = action === 'others' ? 'Close others' : 'Delete project'
+        element(`[data-tab="${target}"]`).dispatchEvent(
+          new MouseEvent('contextmenu', { bubbles: true }),
+        )
+        await vi.waitFor(() => expect(document.querySelector('.repository-menu')).not.toBeNull())
+        Array.from(document.querySelectorAll<HTMLButtonElement>('[data-menu]'))
+          .find((button) => button.textContent === label)!
+          .click()
+        if (action === 'project') {
+          await vi.waitFor(() =>
+            expect(document.querySelector('[name="deleteFiles"]')).not.toBeNull(),
+          )
+          document
+            .querySelector<HTMLFormElement>('.repository-dialog form')!
+            .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+          await vi.waitFor(() =>
+            expect(document.querySelector('.form-error')?.textContent).toContain(
+              'Project still in use',
+            ),
+          )
+        }
+      }
+
+      await vi.waitFor(() => expect(saves).toHaveLength(1))
+      expect(saves[0].tabs.map((tab) => tab.root)).toEqual(['/gone'])
+      expect(saves[0].recent.map((tab) => tab.root)).toEqual(['/active', '/gone'])
+      expect(saves[0].activeGroupId).toBe('default')
+      expect(shell.activeRoot).toBeNull()
+      expect(navigate).toHaveBeenLastCalledWith('welcome')
+      expect(boundary.call).toHaveBeenCalledWith('git_open_repository', { path: '/gone' })
+    },
+  )
+  it.each(['before', 'during'])(
+    'keeps an explicit selection pending %s the active tab release',
+    async (when) => {
+      const release = deferred<void>()
+      const selection = deferred<Repository>()
+      const selected = repo('/selected', 'work')
+      shell.initialize(state([repo('/fallback'), repo('/closing'), selected]))
+      shell.activeRoot = '/closing'
+      boundary.call.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+        if (command === 'git_close_repository') return release.promise
+        if (command === 'git_open_repository')
+          return args.path === selected.root ? selection.promise : repo('/fallback')
+      })
+
+      let opening = when === 'before' ? shell.open(selected) : undefined
+      const closing = shell.closeTab('/closing')
+      await vi.waitFor(() =>
+        expect(boundary.call).toHaveBeenCalledWith('git_close_repository', { root: '/closing' }),
+      )
+      opening ??= shell.open(selected)
+      release.resolve()
+      await closing
+      expect(saves[0].tabs.map((tab) => tab.root)).toEqual(['/fallback', '/selected'])
+      expect(boundary.call).not.toHaveBeenCalledWith('git_open_repository', { path: '/fallback' })
+      selection.resolve(selected)
+      await opening
+      expect(shell.activeRoot).toBe('/selected')
+      expect(saves.at(-1)?.activeGroupId).toBe('work')
+      expect(navigate.mock.calls).toEqual([['repository']])
+    },
+  )
+  it('saves the removal and automatic selection together when the replacement opens', async () => {
+    shell.initialize(state([repo('/older'), repo('/next'), repo('/closing')]))
+    shell.activeRoot = '/closing'
+    await shell.closeTab('/closing')
+    expect(saves).toHaveLength(1)
+    expect(saves[0].tabs.map((tab) => tab.root)).toEqual(['/older', '/next'])
+    expect(saves[0].recent[0].root).toBe('/next')
+    expect(shell.activeRoot).toBe('/next')
+  })
+  it('does not let a late replacement open take over a newly selected empty group', async () => {
+    const next = deferred<Repository>()
+    shell.initialize(state([repo('/next'), repo('/closing')]))
+    shell.activeRoot = '/closing'
+    render()
+    boundary.call.mockImplementation(async (command: string) => {
+      if (command === 'git_open_repository') return next.promise
+    })
+    const closing = shell.closeTab('/closing')
+    await vi.waitFor(() =>
+      expect(boundary.call).toHaveBeenCalledWith('git_open_repository', { path: '/next' }),
+    )
+    element('[data-group="other"]').click()
+    next.resolve(repo('/next'))
+    await closing
+    expect(shell.activeRoot).toBeNull()
+    expect(navigate).not.toHaveBeenCalledWith('repository')
+    expect(saves.at(-1)?.activeGroupId).toBe('other')
+    expect(saves.at(-1)?.tabs.map((tab) => tab.root)).toEqual(['/next'])
+  })
   it('returns to welcome when another window removes the active worktree', async () => {
     const linked = repo('/linked', 'work', { isWorktree: true, parentRoot: '/parent' })
     shell.initialize(state([repo('/parent'), linked]))

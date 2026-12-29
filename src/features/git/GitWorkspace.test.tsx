@@ -2,6 +2,7 @@ import { forgetGitGraph, gitGraphJumpTargets } from './lib/gitGraphState'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import * as logApi from '../../lib/error-log-api'
 import { forgetRepositoryNavigation, GitWorkspace } from './GitWorkspace'
 import { currentMascotProject } from '../ai/mascot-project'
 import { GitHistoryDialogs } from './components/GitHistoryDialogs'
@@ -681,6 +682,56 @@ it('refreshes only the active visible focused project and cancels scheduling on 
   expect(refresh).toHaveBeenCalledTimes(3)
   expect(fetch).not.toHaveBeenCalled()
 })
+
+it.each([
+  [true, 'git.readCancelled'],
+  [true, 'git.noRemote'],
+  [false, 'git.readCancelled'],
+  [false, 'git.noRemote'],
+] as const)(
+  'keeps the scheduled local reads after a skipped fetch (status: %s, reason: %s)',
+  async (autoRefresh, code) => {
+    vi.useFakeTimers()
+    forgetRepositoryNavigation(root)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    const log = vi.spyOn(logApi, 'recordErrorLog').mockImplementation(() => {})
+    vi.spyOn(api, 'gitWorktreeList').mockResolvedValue([])
+    vi.spyOn(api, 'gitStashList').mockResolvedValue({ entries: [], hasMore: false })
+    const fetch = vi.spyOn(api, 'gitFetch').mockRejectedValue({ code, params: {} })
+    const bump = vi.spyOn(useTabs.getState(), 'bump')
+    useSettings.setState({ gitAutoRefresh: autoRefresh })
+    const interval = autoRefresh ? 5000 : 180000
+    useGit.setState({
+      projectPreferences: { [root]: { ...useGit.getState().preferences, backgroundFetch: true } },
+      indexPending: { [root]: 1 },
+    })
+    try {
+      await act(async () =>
+        renderer.render(
+          <GitWorkspace root={root} name="Repo" onWorktree={() => {}} onSettings={() => {}} />,
+        ),
+      )
+      const status = vi.mocked(useGit.getState().refresh).mockClear()
+      const branches = vi.mocked(useGit.getState().loadBranches).mockClear()
+      await act(async () => vi.advanceTimersByTimeAsync(interval))
+      expect(fetch).not.toHaveBeenCalled()
+      expect(status).not.toHaveBeenCalled()
+      expect(branches).not.toHaveBeenCalled()
+
+      // A blocked fetch must not spend the next 15 minutes' opportunity.
+      await act(async () => useGit.setState({ indexPending: {} }))
+      await act(async () => vi.advanceTimersByTimeAsync(interval))
+      expect(fetch).toHaveBeenCalledExactlyOnceWith(root, 'background')
+      expect(status).toHaveBeenCalledTimes(autoRefresh ? 1 : 0)
+      expect(branches).toHaveBeenCalledExactlyOnceWith(root, true)
+      expect(bump).not.toHaveBeenCalled()
+      expect(log).not.toHaveBeenCalled()
+    } finally {
+      await act(async () => useGit.setState({ indexPending: {} }))
+      forgetRepositoryNavigation(root)
+    }
+  },
+)
 
 it.each(['toolbar', 'menu', 'mascot'])(
   'shares the Fetch All preference and preserves local refresh from the %s',
