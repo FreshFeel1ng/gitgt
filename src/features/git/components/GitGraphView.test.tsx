@@ -2809,16 +2809,18 @@ it.each(['ctrlKey', 'metaKey'])(
     }
   },
 )
-async function openCodeSearch(host: HTMLElement) {
+async function searchControls(host: HTMLElement, code: boolean) {
   const input = host.querySelector<HTMLInputElement>('.git-history-search input')!
   const click = async (node: HTMLElement) => act(async () => node.click())
-  await click(host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.normal')}"]`)!)
-  await click(
-    document.querySelector<HTMLButtonElement>(
-      `[data-menu-index][title="${t('git.search.code')}"]`,
-    )!,
-  )
-  expect(document.activeElement).toBe(input)
+  if (code) {
+    await click(host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.normal')}"]`)!)
+    await click(
+      document.querySelector<HTMLButtonElement>(
+        `[data-menu-index][title="${t('git.search.code')}"]`,
+      )!,
+    )
+    expect(document.activeElement).toBe(input)
+  }
   const type = async (value: string) =>
     act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value)
@@ -2832,6 +2834,52 @@ async function openCodeSearch(host: HTMLElement) {
     )
   return { input, click, type, enter }
 }
+it.each(['normal', 'code'])(
+  'locates a retained row on double-click while the first %s search is pending',
+  async (mode) => {
+    const { mount, dispose, host, root, commit, page } = setupCopyGraph()
+    const code = mode === 'code'
+    vi.spyOn(useSettings.getState(), 'patch').mockResolvedValue(true)
+    let finish!: (result: GitGraphPage) => void
+    const read = vi.spyOn(api, 'gitCodeSearch').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    try {
+      const row = await mount()
+      const { input, type, enter } = await searchControls(host, code)
+      const locate = vi.mocked(api.gitGraphLocate).mockClear()
+      await type('needle')
+      if (code) await enter()
+      expect(input.getAttribute('aria-busy')).toBe('true')
+      await act(async () => row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+      expect(host.querySelector('[data-complete-checkout]')).toBeNull()
+      expect(input.value).toBe('')
+      expect(input.getAttribute('aria-label')).toBe(t('git.graph.search'))
+      if (code) {
+        expect(api.gitCancelRead).toHaveBeenCalledWith(read.mock.calls[0][1])
+        await act(async () => finish({ ...page, commits: [] }))
+      }
+      await act(async () =>
+        vi.waitFor(() =>
+          expect(locate).toHaveBeenCalledExactlyOnceWith(
+            root,
+            expect.any(String),
+            expect.objectContaining({ search: '' }),
+            commit.sha,
+          ),
+        ),
+      )
+      expect(host.querySelector('[role="row"][aria-selected="true"]')?.textContent).toContain(
+        commit.subject,
+      )
+    } finally {
+      await dispose()
+    }
+  },
+)
 it.each([false, true])(
   'uses explicit code searches with manual pages and an exact graph jump (regex %s)',
   async (regex) => {
@@ -2852,7 +2900,7 @@ it.each([false, true])(
     vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(360)
     try {
       await mount()
-      const { input, click, type, enter } = await openCodeSearch(host)
+      const { input, click, type, enter } = await searchControls(host, true)
       const value = 'line.*'
       await type(value)
       if (regex)
@@ -2937,7 +2985,7 @@ it('keeps branch options, selection and viewport across code page eviction in bo
   }))
   try {
     await mount()
-    const { click, type, enter } = await openCodeSearch(host)
+    const { click, type, enter } = await searchControls(host, true)
     await type('needle')
     await enter()
     const more = t('git.search.moreCode')
@@ -2991,7 +3039,7 @@ it('keeps the visible rows through submission, cancel and history refill without
   const ordinary = useSettings.getState().gitRecentSearches
   try {
     await mount()
-    const { input, click, type, enter } = await openCodeSearch(host)
+    const { input, click, type, enter } = await searchControls(host, true)
     const run = host.querySelector<HTMLButtonElement>(`[aria-label="${t('git.search.runCode')}"]`)!
     const history = host.querySelector<HTMLButtonElement>(
       `[aria-label="${t('git.searchHistory')}"]`,
@@ -3070,7 +3118,7 @@ it('cancels pending code reads on request, input change and unmount, ignoring la
   let lastId = ''
   try {
     await mount()
-    const { click, type, enter } = await openCodeSearch(host)
+    const { click, type, enter } = await searchControls(host, true)
     await type('needle')
     await enter()
     await click(host.querySelector<HTMLButtonElement>('[data-code-search-footer] button')!)

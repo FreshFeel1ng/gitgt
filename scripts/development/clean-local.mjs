@@ -3,6 +3,7 @@ import { lstatSync, readFileSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { cleanGenerated } from '../clean-generated.mjs'
+import { developmentIdentity } from '../build-profile.mjs'
 
 export function removeMacDevBundles(development, directories, readIdentifier) {
   const removed = []
@@ -24,26 +25,30 @@ export function removeMacDevBundles(development, directories, readIdentifier) {
   return removed
 }
 
-function quitMacDev(identifier) {
+function quitMacDev({ identifier, name }) {
   // Ask the running application to terminate normally so it can save state and finish writes.
   const script = `
     ObjC.import('AppKit');
     function run(argv) {
-      const matching = () => $.NSWorkspace.sharedWorkspace.runningApplications.js.filter(
-        app => ObjC.unwrap(app.bundleIdentifier) === argv[0]);
+      const matching = () => $.NSRunningApplication.runningApplicationsWithBundleIdentifier($(argv[0])).js.filter(
+        app => ObjC.unwrap(app.bundleURL.lastPathComponent) === argv[1]);
       matching().forEach(app => app.terminate);
       for (let attempt = 0; attempt < 120; attempt++) {
         if (matching().length === 0) return;
-        delay(0.25);
+        $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.25));
       }
       throw new Error('Quit GitGT Dev normally before cleaning local packages');
     }`
-  execFileSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', script, identifier], {
-    stdio: 'inherit',
-  })
+  execFileSync(
+    '/usr/bin/osascript',
+    ['-l', 'JavaScript', '-e', script, identifier, `${name}.app`],
+    {
+      stdio: 'inherit',
+    },
+  )
 }
 
-export function nativeBinary(root) {
+function nativeBinary(root) {
   const binary = readFileSync(resolve(root, 'src-tauri/Cargo.toml'), 'utf8').match(
     /^name = "([^"]+)"$/m,
   )?.[1]
@@ -53,19 +58,10 @@ export function nativeBinary(root) {
 
 export function cleanLocal(root) {
   const config = JSON.parse(readFileSync(join(root, 'app.config.json'), 'utf8'))
-  const development = config.development
-  if (
-    !development?.name ||
-    !development.identifier ||
-    development.identifier === config.identifier ||
-    development.name === config.name ||
-    /[\\/]/.test(development.name)
-  ) {
-    throw new Error('A distinct development application identity is required for local cleanup')
-  }
+  const development = developmentIdentity(config)
   let removed = []
   if (process.platform === 'darwin') {
-    quitMacDev(development.identifier)
+    quitMacDev(development)
     removed = removeMacDevBundles(
       development,
       ['/Applications', join(homedir(), 'Applications')],

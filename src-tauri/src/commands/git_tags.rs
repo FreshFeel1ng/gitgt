@@ -81,12 +81,14 @@ fn tag_sync_remote_url(root: &str, remote: &str, expected_url: &str) -> AppResul
     Ok(())
 }
 
+type TagMap = BTreeMap<String, String>;
+
 fn read_tag_map(
     root: &str,
     remote: Option<&str>,
     byte_limit: usize,
     cancel: Option<&AtomicBool>,
-) -> AppResult<(BTreeMap<String, String>, usize)> {
+) -> AppResult<(TagMap, usize)> {
     let args = match remote {
         Some(remote) => strings(&["ls-remote", "--tags", "--refs", "--", remote]),
         None => strings(&[
@@ -218,7 +220,7 @@ fn tag_sync_snapshot(
     remote: &str,
     expected_url: &str,
     cancel: Option<&AtomicBool>,
-) -> AppResult<(BTreeMap<String, String>, BTreeMap<String, String>, String)> {
+) -> AppResult<(TagMap, TagMap, String)> {
     git::require_work_repo(root)?;
     tag_sync_remote_url(root, remote, expected_url)?;
     let (local, local_bytes) = read_tag_map(root, None, limits().structured_bytes, cancel)?;
@@ -935,7 +937,7 @@ fn tag_action(
 ) -> AppResult<String> {
     let full = tag_ref(root, tag)?;
     let args = if action == "checkout" {
-        valid_sha(&expected_head)?;
+        valid_sha(expected_head)?;
         let head = bounded(root, &strings(&["rev-parse", "HEAD"]), 1024, None)?;
         if String::from_utf8_lossy(&head).trim() != expected_head {
             return Err(AppError::c("git.graphChanged"));
@@ -970,7 +972,7 @@ fn tag_action(
             "push.followTags=false",
             "push",
             "--",
-            &remote,
+            remote,
             &format!("{}:refs/tags/{}", tag.sha, tag.name),
         ])
     } else {
@@ -1238,7 +1240,7 @@ mod tests {
             "refs/gitgt/remote-tags/origin/remote-release",
             &head,
         ]);
-        assert!(delete_tags(repo.path(), &[remote.clone()], true).is_err());
+        assert!(delete_tags(repo.path(), std::slice::from_ref(&remote), true).is_err());
         assert!(
             git::run_text_with_timeout(
                 repo.path(),

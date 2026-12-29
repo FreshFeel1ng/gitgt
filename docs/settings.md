@@ -1,5 +1,10 @@
 # Settings and localization
 
+Dev and production keep separate application identifiers, theme keys, settings, default backup
+filenames and AI worktree histories. A user can still explicitly import a compatible backup.
+The Dev web preview uses the complete Dev identifier and does not read the former short cache key.
+Repository Git configuration, refs and working files belong to Git and remain shared by clients.
+
 Update installation rechecks owner lifetime after queued status publication and native preparation.
 A closed owner cancels preparation before another timer or installer can start.
 
@@ -51,6 +56,10 @@ For AI settings, the [AI Agent specification](ai.md) owns the defaults and featu
 AI section to Settings, using the existing preference schema/default and atomic persistence boundary.
 
 The collapsed task model section edits optional Agent, source, model and reasoning overrides for ten tasks. Missing overrides inherit the global selection. Project chat choices have priority for manual messages. Reset one task or all known tasks without removing future task keys. AI operations have an independent switch that defaults off.
+Agent detection updates the installed list and releases Redetect before fetching model catalogs.
+Failed scans clear stale availability while retaining saved preferences. Catalog responses from
+earlier scans cannot replace newer options or report a stale error.
+
 AI is off by default. After enabling AI is saved, the local Agent scan starts automatically. Repainting AI settings preserves the scroll position, focused control, expanded prompts and cached Agent rows. The independently enabled MeiMei ([Powered by AoraBot](https://github.com/sam70361/aora-bot)) switch sits immediately below AI. It controls the local companion, including Git and update feedback, gestures and idle greetings. Double-clicking MeiMei changes the expression and uses the active repository’s Refresh action, regardless of the AI switch. Agent, model and reasoning are the first selectors after enabling AI. Project and status-bar AI controls require a detected installed supported selected Agent. The enable switch has a help tooltip explaining installation and redetection. Context retention is 3 days by default, with 1, 3, 5, 7 and 15 day choices. Automatic
 commit suggestions and the status-bar AI entry use switches. Gold Rose is the default AI accent,
 with five presets and a custom solid/gradient color field under the [design rules](../DESIGN.md). Five fixed AI icon choices follow that accent.

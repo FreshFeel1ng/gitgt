@@ -2,7 +2,7 @@ import { forgetGitGraph, gitGraphJumpTargets } from './lib/gitGraphState'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { GitWorkspace } from './GitWorkspace'
+import { forgetRepositoryNavigation, GitWorkspace } from './GitWorkspace'
 import { currentMascotProject } from '../ai/mascot-project'
 import { GitHistoryDialogs } from './components/GitHistoryDialogs'
 import { api } from './lib/ipc'
@@ -620,6 +620,40 @@ it('executes cherry-pick from its options without a second prompt', async () => 
   )
   expect(useUi.getState().confirmReq).toBeNull()
 })
+it.each(['enabled', 'disabled', 'closed'])(
+  'waits for the current project settings on focus before background fetch (%s)',
+  async (state) => {
+    vi.useFakeTimers()
+    forgetRepositoryNavigation(root)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+    const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')
+    const preferences = { ...useGit.getState().preferences, backgroundFetch: true }
+    useGit.setState({ projectPreferences: { [root]: preferences } })
+    await act(async () =>
+      renderer.render(
+        <GitWorkspace root={root} name="Repo" onWorktree={() => {}} onSettings={() => {}} />,
+      ),
+    )
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(useGit.getState().loadProjectPreferences).mockImplementationOnce(async () => {
+      await pending
+      useGit.setState({
+        projectPreferences: { [root]: { ...preferences, backgroundFetch: state !== 'disabled' } },
+      })
+    })
+    vi.mocked(document.hasFocus).mockReturnValue(true)
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    expect(fetch).not.toHaveBeenCalled()
+    if (state === 'closed') await act(async () => renderer.render(null))
+    await act(async () => finish())
+    expect(fetch.mock.calls).toEqual(state === 'enabled' ? [[root, 'background']] : [])
+    forgetRepositoryNavigation(root)
+  },
+)
+
 it('refreshes only the active visible focused project and cancels scheduling on unmount', async () => {
   vi.useFakeTimers()
   const fetch = vi.spyOn(api, 'gitFetch').mockResolvedValue('')

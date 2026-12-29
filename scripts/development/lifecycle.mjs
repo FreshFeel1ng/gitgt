@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { runChild } from '../run-child.mjs'
-import { cleanLocal, nativeBinary, withLocalCleanup } from './clean-local.mjs'
+import { cleanLocal, withLocalCleanup } from './clean-local.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const config = JSON.parse(readFileSync(resolve(root, 'app.config.json'), 'utf8'))
@@ -32,7 +32,7 @@ if (operation === 'clean') {
         ])
       } else if (process.platform === 'win32') {
         await native('build', '--development', '--no-bundle')
-        await runChild(resolve(target, `${nativeBinary(root)}.exe`), [])
+        await runChild(resolve(target, `${config.development.name}.exe`), [])
       } else {
         throw new Error('Local optimized application acceptance requires macOS or Windows')
       }

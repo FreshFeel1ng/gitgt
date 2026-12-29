@@ -15,11 +15,12 @@ pub(super) fn prepare(
         return Ok(());
     }
     let mut index = 0;
-    while args
-        .get(index)
-        .is_some_and(|arg| matches!(arg.as_str(), "-c" | "-C"))
-    {
-        index += 2;
+    while let Some(arg) = args.get(index) {
+        match arg.as_str() {
+            "-c" | "-C" => index += 2,
+            "--literal-pathspecs" => index += 1,
+            _ => break,
+        }
     }
     let name = args.get(index).map(String::as_str);
     let network = matches!(
@@ -98,35 +99,45 @@ mod tests {
         let global = repo.root.join("empty-global");
         std::fs::write(&global, "").unwrap();
         let args = super::super::git_graph::strings(&["fetch", "origin"]);
-        let make = || {
+        let make = |args: &[String]| {
             let mut command = proc::command("git");
             command
-                .args(&args)
+                .args(args)
                 .env("GIT_CONFIG_GLOBAL", &global)
                 .env("GIT_CONFIG_NOSYSTEM", "1")
                 .env_remove("GIT_SSL_NO_VERIFY");
             command
         };
         let before = std::fs::read(repo.root.join(".git/config")).unwrap();
-        let mut command = make();
-        prepare(&mut command, repo.path(), &args, None).unwrap();
-        assert!(command
-            .get_envs()
-            .any(|(key, value)| key == "GIT_SSL_NO_VERIFY"
-                && value.is_some_and(|value| value == "true")));
+        let nested = super::super::git_graph::strings(&[
+            "--literal-pathspecs",
+            "submodule",
+            "update",
+            "--init",
+            "--",
+            "vendor[1]",
+        ]);
+        for command_args in [&args, &nested] {
+            let mut command = make(command_args);
+            prepare(&mut command, repo.path(), command_args, None).unwrap();
+            assert!(command
+                .get_envs()
+                .any(|(key, value)| key == "GIT_SSL_NO_VERIFY"
+                    && value.is_some_and(|value| value == "true")));
+        }
         assert_eq!(
             std::fs::read(repo.root.join(".git/config")).unwrap(),
             before
         );
         repo.git(&["config", "http.sslVerify", "true"]);
-        let mut command = make();
+        let mut command = make(&args);
         prepare(&mut command, repo.path(), &args, None).unwrap();
         assert!(!command
             .get_envs()
             .any(|(key, value)| key == "GIT_SSL_NO_VERIFY" && value.is_some()));
         repo.git(&["config", "--unset", "http.sslVerify"]);
         repo.git(&["config", "http.https://example.invalid.sslVerify", "true"]);
-        let mut command = make();
+        let mut command = make(&args);
         prepare(&mut command, repo.path(), &args, None).unwrap();
         assert!(!command
             .get_envs()

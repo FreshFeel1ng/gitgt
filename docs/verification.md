@@ -11,6 +11,103 @@ Intel Mac and Windows. These are user-executed functional acceptance results. Hi
 below retain the checks performed at their recorded revisions. They do not supersede this update.
 Specific OS versions, processor models and two-version signed-upgrade details were not supplied.
 
+## Antigravity CLI
+
+On Apple Silicon, a temporary copy of the official Antigravity CLI 1.6.2 passed archive
+checksum and code signature checks. In a disposable home, the version and ACP help commands
+worked. The server negotiated ACP v1 over stdio, advertised session loading and returned
+authentication required for a new session without a login. No prompt was sent to Google.
+Simulated servers covered model-specific reasoning options, session restoration, mode selection,
+permission denial, streaming and usage. UI tests covered detection, unsupported versions,
+connection-test routing, project settings and restored routes after CLI removal or downgrade.
+Signed-in Antigravity inference remains unverified.
+
+## Whole-project regression and application isolation
+
+The working tree based on `ebed6db` passed `pnpm verify:local` on Apple Silicon, including
+899 frontend tests in 134 files, 58 script tests, 362 native tests and the eight-language
+catalog checks. A separate run passed all six opt-in native tests in a disposable clone with
+794 commits, 5,223 refs, 2,021 tags, local remotes and a temporary signing keyring.
+The Intel macOS target passed `cargo check --tests`. Knip reported no unused candidates.
+Clippy retained 23 argument-count warnings. Desktop JS and CSS measured 49,581 bytes at
+startup and 1,045,252 bytes total after gzip. The website measured 49,000 of 49,152 bytes.
+
+| Area                                                       | Checks and scope                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Project shell, tabs, settings, native menus                | Reviewed view release, workspace persistence, application identity, backup names, updater and cleanup. Tested ownership boundaries, retention of future fields, log rotation and settings recovery.                                                                              |
+| AI, assistant and automatic drafts                         | Compared two installed Codex versions on the same login using application launch arguments and metadata only. Tested structured failures, model and provider selection, delayed restoration, worktree history, token display data, cancellation, task limits and stream cleanup. |
+| Status, staging, commits, stash and hooks                  | Exercised temporary Git repositories, selected-line changes, dirty index handling, commits, hook policy, stash recovery and signing. Tested filtered batch selection and preview errors.                                                                                         |
+| Branches, tracking, sync, tags and Git-flow                | Covered same-name tags and branches, exact remote mapping, Fetch switches, Push option creation, late settings reads and cancelled branch location.                                                                                                                              |
+| History, graph, comparisons, file previews and search      | Tested filters, rename pagination, literal paths, missing blobs, directories replacing files, preview retry, cancellation and graph location.                                                                                                                                    |
+| Conflict resolution, merge, rebase, recovery and worktrees | Exercised conflict strategies, rebase sides, reset recovery and worktree guards. Tested separate paths containing pattern characters and markers spanning read boundaries.                                                                                                       |
+| Nested repositories, Actions, external processes           | Verified literal submodule and subtree operations, exact leftover registration cleanup, config output larger than a pipe, byte-split UTF-8, late output and task disposal. Reviewed LFS and external-tool paths.                                                                 |
+| Website, build and release tooling                         | Tested eight languages, theme switching, download controls and page width in headless Chrome at 390 and 1,440 pixels with a disposable profile and local assets. Ran runtime contracts, workflow checks, packaging helper and asset-budget tests.                                |
+
+In the optimized macOS Dev window, a local simulated Codex protocol returned a stale configured
+model, a conflicting debug list and two account models. The settings and chat controls agreed
+on the default. The fixture recorded the chosen model and effort for each request. It rejected
+the explicit second model, kept the input and prior messages, then succeeded on manual retry
+after switching back. Closing search and reopening the panel restored six messages. Loading
+removed a four-day-old message while retaining one-day-old messages. The second worktree's
+file stayed untouched. Redetection and a simulated settings connection test added no chat turns.
+
+The same window navigated conflicts in both directions, loaded two pages of ten code matches,
+opened a Push target list and cancelled. Git tracing showed one fetch for each of two local
+remotes with Refresh enabled, no extra fetch when disabled and no push. After fixture teardown
+of the remotes, status, HEAD, refs and stash matched the baseline. The production application
+kept its original PID and the sampled production preference and AI files kept their sizes and
+modification times. Normal window close completed cleanup after a macOS termination request
+timed out. No other application was terminated.
+
+Temporary executable fixtures verified that explicit Codex and Claude paths take precedence,
+missing paths and directories fall back to the search order, and exchanging the search
+directories changes the selected executable and child PATH. No fixture program ran.
+Two Codex installations returned different catalogs on the same ChatGPT login. After the
+terminal was configured separately, its App Server listed the configured default and
+started a read-only ephemeral thread with it. GitGT does not select a CLI by version.
+
+After restarting the normal optimized Dev profile, Settings reported the desktop CLI version
+and the expected default. The project chat menu showed all nine models plus the checked
+default, and seven localized reasoning levels plus the default. Redetection in Settings and
+reopening the project picker preserved the same choices. No model prompt was submitted.
+The production process and sampled files were unchanged after restart.
+
+This is a module review and selected end-to-end acceptance. Windows hardware, Intel GUI,
+live model inference, real remote writes and signed installer upgrades were not exercised.
+The [Windows Agent detection issue](windows-performance-checklist.md#agent-detection)
+is still open. Git repositories and user-installed CLI accounts remain external shared resources.
+
+## Earlier regression review since v0.1.20
+
+The test base was `ebed6db`. All six optional native tests ran separately with an isolated GnuPG
+keyring and a disposable clone containing 794 commits, 5,223 refs and 2,021 tags. The history
+fixture used 650 synthetic commits and file-only remotes. It exercised pagination, selected lines,
+commits, stash, tags, branch operations, conflict resolution, worktrees, rebase and reset recovery.
+Targeted tests also followed renames across a page boundary, compared files with replacement
+directories, and cancelled pending AI turns during project and window closure.
+
+The complete local gate passed 879 frontend tests, 55 script tests and 345 regular Rust tests.
+The initial and total desktop JS/CSS gzip sizes were 49,398 and 1,043,501 bytes. Website assets
+measured 48,836 bytes against the 49,152-byte JS/CSS budget. Knip reported no unused candidates.
+Clippy retained 23 argument-count warnings. The installed compiler was Rust 1.95. Compatibility
+checks found and removed three calls requiring 1.91, without a separate 1.90 toolchain build.
+
+An isolated optimized Apple Silicon Dev window exercised two-way conflict navigation between
+two files, file filtering, a 105-entry history spanning a rename and two pages, and a Stash
+text diff. A literal history search found the single occurrence-count change. Regex search
+showed ten results, appended ten more and opened the chosen commit with its matching patch.
+Status, HEAD, refs and stash entries matched the fixture baseline afterward.
+
+On Apple Silicon, a Node fixture compared model options and effort choices to `ebed6db` with
+12 providers, 40 models each and 64 local models. The 545 menu entries and effort options matched.
+One construction read the effort field 64 times, down from 61,568. Median time over 31 samples
+after nine warmups was 0.015 ms versus 2.299 ms. This measures option construction only.
+
+The Intel macOS target passed Rust checking with tests. The Windows x64 target stopped in
+`ring` because the host lacks the Windows SDK header `assert.h`. The reported Windows CLI
+[detection issue](windows-performance-checklist.md#agent-detection) requires a Windows machine.
+No Windows or Intel GUI acceptance, live model calls or signed update tests were run here.
+
 ## Fetch all remotes on refresh
 
 Component tests exercised the toolbar, menu and MeiMei with the option on and off, overlapping

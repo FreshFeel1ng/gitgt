@@ -185,11 +185,7 @@ fn valid_worktree_name(name: &str) -> AppResult<()> {
     Ok(())
 }
 fn default_worktree_branch(root: &str, timestamp: &str) -> String {
-    let current = git::run_text_with_timeout(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])
-        .ok()
-        .filter(|(ok, _)| *ok)
-        .map(|(_, branch)| branch.trim().to_owned())
-        .filter(|branch| !branch.is_empty());
+    let current = git::attached_branch(root, None).ok().flatten();
     let candidate = current.map(|branch| format!("{branch}_{timestamp}"));
     if let Some(branch) = candidate.filter(|branch| {
         branch.len() <= 200
@@ -668,7 +664,7 @@ fn maintain_worktree(state: &AppState, root: &Path, path: &str) -> AppResult<Vec
     if Path::new(&path).is_dir() {
         bounded(
             &name,
-            &strings(&["worktree", "repair", &path]),
+            &strings(&["worktree", "repair", path]),
             64 * 1024,
             None,
         )?;
@@ -721,18 +717,16 @@ fn create_worktree_mode(
         .unwrap_or_else(|| {
             let source = root.file_name().unwrap_or_default().to_string_lossy();
             let mut prefix = String::new();
-            let mut characters = 0;
-            for character in source.chars() {
+            for character in source.chars().take(40) {
                 let character = if character.is_control() || "<>:\"/\\|?*".contains(character) {
                     '_'
                 } else {
                     character
                 };
-                if characters >= 40 || prefix.len() + character.len_utf8() > 63 {
+                if prefix.len() + character.len_utf8() > 63 {
                     break;
                 }
                 prefix.push(character);
-                characters += 1;
             }
             let prefix = prefix.trim_matches(|character| character == '.' || character == ' ');
             let prefix = if prefix.is_empty() || prefix.starts_with('-') {
@@ -798,7 +792,7 @@ fn create_worktree_mode(
                 .join(&name),
         )?
     };
-    if paths::is_inside(&common_git_directory(&root)?, &target) {
+    if paths::is_inside(&common_git_directory(root)?, &target) {
         return Err(AppError::c("git.invalidQuery"));
     }
     let mut args = strings(&["worktree", "add"]);
@@ -863,7 +857,7 @@ pub(super) fn remove_worktree(
     }
     let _removal =
         state.reserve_worktree_removal(&canonical, WorktreeReservation::ConfirmedRemoval)?;
-    validate_worktree_directory(&root, requested, &expected_head)?;
+    validate_worktree_directory(root, requested, expected_head)?;
     let mut args = strings(&["worktree", "remove"]);
     if force {
         args.push("--force".into());
@@ -1080,7 +1074,7 @@ pub(super) fn resolve_conflict_region(
     }
     bounded(
         &root_string,
-        &strings(&["--literal-pathspecs", "add", "-A", "--", &rel]),
+        &strings(&["--literal-pathspecs", "add", "-A", "--", rel]),
         64 * 1024,
         None,
     )?;
@@ -1135,6 +1129,7 @@ mod tests {
                 .trim()
                 .to_owned();
 
+        repo.git(&["tag", &current_branch]);
         let tree = create_worktree_mode(&repo.root, None, None, None, None, None).unwrap();
         let suffix = tree.name.rsplit('_').next().unwrap_or_default();
         assert_eq!(suffix.len(), 17);

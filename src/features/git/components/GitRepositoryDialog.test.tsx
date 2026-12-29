@@ -330,6 +330,22 @@ it.each(['row', 'search'])('locates HEAD on Enter from the current branch %s', a
     )
     expect(close).toHaveBeenCalledOnce()
     expect(onChanged).not.toHaveBeenCalled()
+    // A native tip lookup can finish after the dialog was dismissed despite cancellation.
+    let finish!: (sha: string) => void
+    branchTip.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    await act(async () =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    )
+    expect(branchTip).toHaveBeenCalledTimes(2)
+    await act(async () => renderer.render(null))
+    expect(api.gitCancelRead).toHaveBeenCalledWith(branchTip.mock.calls[1][2])
+    await act(async () => finish(head))
+    expect(graphJump).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledOnce()
   } finally {
     window.removeEventListener('git:graph-jump', graphJump)
     await act(async () => renderer.unmount())

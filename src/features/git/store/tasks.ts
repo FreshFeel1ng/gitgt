@@ -154,7 +154,7 @@ export const useTaskStore = create<{
               [id]: { ...current, output: (current.output + text).slice(-65536) },
             },
           }
-        : {}
+        : state
     }),
   finish: (id, code, success, timedOut = false) => {
     set((state) => {
@@ -177,8 +177,11 @@ export const useTaskStore = create<{
               },
             },
           }
-        : {}
+        : state
     })
-    if (releaseWhenIdle) queueMicrotask(() => disposeTaskEvents())
+    if (releaseWhenIdle)
+      queueMicrotask(() => {
+        if (releaseWhenIdle) disposeTaskEvents()
+      })
   },
 }))

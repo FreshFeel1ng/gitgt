@@ -16,6 +16,7 @@ pub const SPECS: &[(&str, &str, &[&str], bool)] = &[
     ("codex", "Codex", &["codex"], true),
     ("claude", "Claude Code", &["claude"], true),
     ("opencode", "OpenCode", &["opencode"], true),
+    ("antigravity", "Antigravity CLI", &["agy"], true),
     ("gemini", "Gemini CLI", &["gemini"], true),
     ("copilot", "GitHub Copilot", &["copilot"], true),
     ("cursor", "Cursor Agent", &["cursor-agent", "agent"], true),
@@ -87,6 +88,8 @@ fn login_value(name: &str, provider_variable: bool) -> Option<String> {
             "GEMINI_API_KEY",
             "GOOGLE_API_KEY",
             "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_CLOUD_LOCATION",
             "OPENCODE_CONFIG",
             "OPENCODE_CONFIG_DIR",
         ]
@@ -287,6 +290,8 @@ fn search_dirs() -> Vec<PathBuf> {
         }
     }
     if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        #[cfg(windows)]
+        dirs.push(PathBuf::from(&local).join("agy/bin"));
         dirs.push(PathBuf::from(local).join("Microsoft/WindowsApps"));
     }
     dirs.retain(|path| path.is_absolute());
@@ -316,16 +321,9 @@ fn executable(path: &Path) -> bool {
     true
 }
 
-fn locate_in(id: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
+fn locate_in(id: &str, dirs: &[PathBuf], configured: Option<PathBuf>) -> Option<PathBuf> {
     let (_, _, names, _) = SPECS.iter().find(|spec| spec.0 == id)?;
-    if let Some(path) = match id {
-        "codex" => configured_env("CODEX_CLI_PATH"),
-        "claude" => configured_env("CLAUDE_CLI_PATH"),
-        _ => None,
-    }
-    .map(PathBuf::from)
-    .filter(|path| path.is_absolute() && executable(path))
-    {
+    if let Some(path) = configured.filter(|path| path.is_absolute() && executable(path)) {
         return Some(path);
     }
     for name in *names {
@@ -358,8 +356,34 @@ fn locate_in(id: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     None
 }
 
+// Detection and execution must resolve the same program and the same PATH for its helpers.
+fn agent_command(id: &str, dirs: &[PathBuf]) -> Option<Command> {
+    let configured = match id {
+        "codex" => configured_env("CODEX_CLI_PATH"),
+        "claude" => configured_env("CLAUDE_CLI_PATH"),
+        _ => None,
+    };
+    let path = locate_in(id, dirs, configured.map(PathBuf::from))?;
+    let mut command = proc::command(path);
+    if let Ok(search) = std::env::join_paths(dirs) {
+        command.env("PATH", search);
+    }
+    Some(command)
+}
+
 pub fn supported(id: &str) -> bool {
     SPECS.iter().any(|spec| spec.0 == id && spec.3)
+}
+
+// Older agy installations can report a version without offering an ACP server.
+fn supports_protocol(id: &str, dirs: &[PathBuf]) -> bool {
+    if id != "antigravity" {
+        return true;
+    }
+    agent_command(id, dirs).is_some_and(|mut command| {
+        command.args(["acp", "--help"]);
+        capture(command, Duration::from_secs(3), 16 * 1024).is_ok()
+    })
 }
 
 // Only executable discovery determines availability. The native menu reads this cached result on its UI thread.
@@ -380,12 +404,11 @@ pub fn discover() -> Vec<AgentInfo> {
     let agents: Vec<AgentInfo> = SPECS
         .iter()
         .map(|(id, name, _, supported)| {
-            let path = locate_in(id, &dirs);
-            let version = path
-                .as_ref()
+            let command = agent_command(id, &dirs);
+            let installed = command.is_some();
+            let version = command
                 .filter(|_| *supported)
-                .and_then(|path| {
-                    let mut command = proc::command(path);
+                .and_then(|mut command| {
                     command.arg("--version");
                     capture(command, Duration::from_secs(3), 2048).ok()
                 })
@@ -393,8 +416,8 @@ pub fn discover() -> Vec<AgentInfo> {
             AgentInfo {
                 id: (*id).into(),
                 name: (*name).into(),
-                installed: path.is_some(),
-                supported: *supported,
+                installed,
+                supported: *supported && (!installed || supports_protocol(id, &dirs)),
                 version: version.trim().chars().take(100).collect(),
             }
         })
@@ -415,12 +438,8 @@ pub fn launch(route: &Route) -> AppResult<Command> {
     if !supported(&route.agent) {
         return Err(AppError::new("This Agent is not supported."));
     }
-    let path =
-        locate_in(&route.agent, &dirs).ok_or_else(|| AppError::new("Agent is not installed."))?;
-    let mut command = proc::command(path);
-    if let Ok(path) = std::env::join_paths(dirs) {
-        command.env("PATH", path);
-    }
+    let mut command = agent_command(&route.agent, &dirs)
+        .ok_or_else(|| AppError::new("Agent is not installed."))?;
     let names: &[&str] = match route.agent.as_str() {
         "codex" => &[
             "CODEX_HOME",
@@ -436,6 +455,12 @@ pub fn launch(route: &Route) -> AppResult<Command> {
             "ANTHROPIC_BASE_URL",
             "CLAUDE_CODE_OAUTH_TOKEN",
             "ANTHROPIC_MODEL",
+        ],
+        "antigravity" => &[
+            "GEMINI_API_KEY",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "GOOGLE_CLOUD_PROJECT",
+            "GOOGLE_CLOUD_LOCATION",
         ],
         "gemini" => &[
             "GEMINI_API_KEY",
@@ -770,9 +795,6 @@ pub async fn custom_models(
     provider: Provider,
     agent: String,
 ) -> AppResult<Value> {
-    if !matches!(agent.as_str(), "codex" | "claude" | "opencode") {
-        return Err(AppError::c("ai.providerUnsupported"));
-    }
     let (base, key) =
         tauri::async_runtime::spawn_blocking(move || provider_connection(&app, &provider))
             .await
@@ -868,6 +890,74 @@ pub fn configure_provider(
 #[cfg(test)]
 mod catalog_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn antigravity_requires_its_cli_and_acp_capability() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        std::fs::create_dir(&root).unwrap();
+        let dirs = std::slice::from_ref(&root);
+        for name in ["antigravity", "agy-ide", "gemini", "agy"] {
+            let path = root.join(name);
+            std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(agent_command("antigravity", dirs).is_some(), name == "agy");
+        }
+        for status in [1, 0] {
+            std::fs::write(
+                root.join("agy"),
+                format!("#!/bin/sh\n[ \"$*\" = \"acp --help\" ] || exit 2\nexit {status}\n"),
+            )
+            .unwrap();
+            assert_eq!(supports_protocol("antigravity", dirs), status == 0);
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn executable_selection_follows_valid_overrides_then_search_order() {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let mut dirs = [root.join("one"), root.join("two")];
+        for directory in &dirs {
+            std::fs::create_dir_all(directory).unwrap();
+            for name in ["codex", "claude", "gemini"] {
+                let file = directory.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+                std::fs::write(&file, []).unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o700))
+                        .unwrap();
+                }
+            }
+        }
+        for _ in 0..2 {
+            for id in ["codex", "claude"] {
+                let name = format!("{id}{}", std::env::consts::EXE_SUFFIX);
+                let first = dirs[0].join(&name);
+                let second = dirs[1].join(&name);
+                for configured in [None, Some(root.join("missing")), Some(dirs[1].clone())] {
+                    assert_eq!(locate_in(id, &dirs, configured).unwrap(), first);
+                }
+                assert_eq!(locate_in(id, &dirs, Some(second.clone())).unwrap(), second);
+            }
+            let command = agent_command("gemini", &dirs).unwrap();
+            assert_eq!(
+                Path::new(command.get_program()).parent(),
+                Some(dirs[0].as_path())
+            );
+            let path = command
+                .get_envs()
+                .find(|(name, _)| *name == "PATH")
+                .unwrap()
+                .1;
+            assert_eq!(path, Some(std::env::join_paths(&dirs).unwrap().as_os_str()));
+            dirs.reverse();
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn login_cache_remembers_missing_provider_keys_until_refresh() {

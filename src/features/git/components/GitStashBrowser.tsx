@@ -9,15 +9,13 @@ import { absoluteTime } from '../lib/format'
 import { ContextMenu, type MenuItem } from './ContextMenu'
 import { GitGraphFiles } from './GitGraphFiles'
 import { GitCommitAttribution } from './GitCommitAttribution'
-import { GitPatchPreview } from './GitPatchPreview'
+import { GitRevisionPreview } from './GitRevisionPreview'
 import { Icon } from './Icon'
 import { settingsButton } from './SettingsControls'
 import { performStashAction, applyPreviousStash } from '../lib/gitStashActions'
 
-import { useGitRevisionPreview } from '../lib/useGitRevisionPreview'
 import { useDialogDismiss } from './useDialogDismiss'
 const GitCleanupDialog = lazy(() => import('./GitCleanupDialog'))
-const GitImagePreview = lazy(() => import('./GitImagePreview'))
 type Source = { sha: string; parent: string | null }
 type StashFile = { file: GitFile; source: Source }
 export function GitStashBrowser({
@@ -154,12 +152,6 @@ export function GitStashBrowser({
     }
   }, [root, selected, reload])
   const chosen = files.find((item) => item.file.path === file)
-  const { image, diff } = useGitRevisionPreview(
-    root,
-    chosen?.source.sha,
-    chosen?.source.parent ?? null,
-    chosen?.file.path,
-  )
   const dismiss = useDialogDismiss(onClose, locked || cleanup)
   const action = async (entry: GitStashEntry, kind: 'apply' | 'delete') => {
     if (locked) return
@@ -297,17 +289,13 @@ export function GitStashBrowser({
               </button>
             ) : null}
           </div>
-          {chosen && image ? (
-            <Suspense fallback={null}>
-              <GitImagePreview
-                root={root}
-                rel={chosen.file.path}
-                sha={chosen.source.sha}
-                parent={chosen.source.parent}
-              />
-            </Suspense>
-          ) : (
-            <GitPatchPreview patch={diff?.patch ?? ''} skipped={diff?.truncated} />
+          {chosen && (
+            <GitRevisionPreview
+              root={root}
+              rel={chosen.file.path}
+              sha={chosen.source.sha}
+              parent={chosen.source.parent}
+            />
           )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-line px-4 py-3">

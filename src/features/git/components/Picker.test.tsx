@@ -78,6 +78,12 @@ it('searches long branch lists and selects the matching complete name', async ()
   document.body.append(host)
   const root = createRoot(host),
     picked = vi.fn()
+  const options = vi.fn(() =>
+    Array.from({ length: 250 }, (_, i) => ({
+      id: `branch-${i}`,
+      label: `branch-${i}`,
+    })),
+  )
   try {
     await act(async () =>
       root.render(
@@ -85,15 +91,16 @@ it('searches long branch lists and selects the matching complete name', async ()
           label="Branch"
           searchable
           value="branch-0"
-          options={Array.from({ length: 250 }, (_, i) => ({
-            id: `branch-${i}`,
-            label: `branch-${i}`,
-          }))}
+          valueLabel="Current branch"
+          options={options}
           onPick={picked}
         />,
       ),
     )
+    expect(options).not.toHaveBeenCalled()
+    expect(host.querySelector('button')?.textContent).toContain('Current branch')
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click())
+    expect(options).toHaveBeenCalled()
     const input = document.querySelector<HTMLInputElement>('[data-context-menu] input')!
     expect(document.activeElement).toBe(input)
     await act(async () => {

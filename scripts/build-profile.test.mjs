@@ -21,8 +21,48 @@ test('development isolates identity, window title, build outputs and frontend st
   assert.equal(profile.environment.EXISTING, 'preserved')
   assert.match(profile.environment.CARGO_TARGET_DIR, /target[/\\]development$/)
   assert.equal(JSON.stringify({ product, tauri }), before)
-  assert.throws(() => buildProfile(product, tauri, ['dev', '--config', 'other.json']))
+  for (const option of ['--config', '--config=other.json', '-c', '-cother.json']) {
+    assert.throws(() => buildProfile(product, tauri, ['dev', option, 'other.json']), /overridden/)
+  }
 })
+
+test('development refuses colliding product names, identifiers and invalid package paths', () => {
+  for (const override of [
+    { name: product.name.toUpperCase() },
+    { name: product.name + ' ' },
+    { name: '../other' },
+    { identifier: product.identifier },
+    { identifier: '../other' },
+  ]) {
+    const config = { ...product, development: { ...product.development, ...override } }
+    assert.throws(() => buildProfile(config, tauri, ['dev']), /distinct/)
+  }
+})
+
+test('Windows Dev packages identify the Dev binary independently of production', () => {
+  for (const target of ['nsis', 'app']) {
+    const native = { ...tauri, bundle: { targets: [target] } }
+    const { args } = buildProfile(product, native, ['build', '--development'])
+    assert.equal(
+      JSON.parse(args.at(-1)).mainBinaryName,
+      target === 'nsis' ? product.development.name : undefined,
+    )
+  }
+})
+
+test('production cannot inherit a Dev frontend or its build directory', () => {
+  const dev = buildProfile(product, tauri, ['dev'], {}, '/project')
+  const production = buildProfile(product, null, ['build'], dev.environment, '/project')
+  assert.equal(production.environment.VITE_GITGT_DEVELOPMENT, 'false')
+  assert.equal(production.environment.CARGO_TARGET_DIR, undefined)
+  assert.equal(dev.environment.VITE_GITGT_DEVELOPMENT, 'true')
+  const custom = { CARGO_TARGET_DIR: 'custom' }
+  assert.equal(
+    buildProfile(product, null, ['build'], custom).environment.CARGO_TARGET_DIR,
+    'custom',
+  )
+})
+
 test('production remains unchanged while an explicit development package uses the same isolation as app:dev', () => {
   assert.deepEqual(buildProfile(product, null, ['build', '--bundles', 'app'], {}).args, [
     'build',

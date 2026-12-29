@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import * as native from '../../../lib/api'
 import { api, type GitBranches, type GitStatus } from './ipc'
-import { branchMutation, useGit } from '../store/git'
+import { branchMutation, commitIdentity, projectPreferencesPending, useGit } from '../store/git'
 import { useTabs } from '../store/tabs'
 import { useWorkspace } from '../store/workspace'
 import { gitGraphJumpTargets, gitGraphFollowTargets } from './gitGraphState'
@@ -30,6 +30,83 @@ afterEach(() => {
   useGit.setState({ refresh: actualRefresh, loadBranches: actualLoadBranches })
   useTabs.setState({ bump: actualBump })
 })
+
+it('shares concurrent configuration reads and keeps the latest forced identity and project preferences', async () => {
+  useWorkspace.setState({
+    roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
+    activeRootId: root,
+  })
+  const user = { name: 'User', email: 'user@example.test' }
+  const info = { global: user, effective: user, useGlobal: true }
+  const prefs = { ...useGit.getState().preferences, backgroundFetch: false }
+  const oldUser = deferred<typeof info>(),
+    oldPrefs = deferred<typeof prefs>()
+  const identity = vi
+    .spyOn(api, 'gitIdentity')
+    .mockReturnValueOnce(oldUser.promise)
+    .mockResolvedValue(info)
+  const preferences = vi
+    .spyOn(api, 'gitProjectPreferences')
+    .mockReturnValueOnce(oldPrefs.promise)
+    .mockResolvedValue(prefs)
+  const git = useGit.getState()
+  const initial = Promise.all([
+    git.loadIdentity(root),
+    git.loadIdentity(root),
+    git.loadProjectPreferences(root),
+    git.loadProjectPreferences(root),
+  ])
+  expect(projectPreferencesPending(root)).toBe(true)
+  await Promise.all([git.loadIdentity(root, true), git.loadProjectPreferences(root, true)])
+  expect(identity).toHaveBeenCalledTimes(2)
+  expect(preferences).toHaveBeenCalledTimes(2)
+  expect(projectPreferencesPending(root)).toBe(false)
+  oldUser.resolve({ ...info, effective: { ...user, name: 'Previous' } })
+  oldPrefs.resolve({ ...prefs, backgroundFetch: true })
+  await initial
+  expect(commitIdentity(root)).toEqual(user)
+  expect(useGit.getState().projectPreferences[root]).toBe(prefs)
+})
+
+it('keeps saved preferences when a project settings read started before the save finishes late', async () => {
+  useWorkspace.setState({
+    roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
+    activeRootId: root,
+  })
+  const saved = { ...useGit.getState().preferences, backgroundFetch: false }
+  const old = deferred<typeof saved>()
+  vi.spyOn(api, 'gitProjectPreferences').mockReturnValue(old.promise)
+  vi.spyOn(api, 'gitSetProjectPreferences').mockResolvedValue(saved)
+  const read = useGit.getState().loadProjectPreferences(root, true)
+  await useGit.getState().setProjectPreferences(root, { backgroundFetch: false })
+  old.resolve({ ...saved, backgroundFetch: true })
+  await read
+  expect(useGit.getState().projectPreferences[root]).toBe(saved)
+})
+
+it.each([false, true])(
+  'discards background fetch results after releasing a view (reopened: %s)',
+  async (reopen) => {
+    useWorkspace.setState({
+      roots: [{ id: root, name: 'Refresh', isGitRepo: true }],
+      activeRootId: root,
+    })
+    const pending = deferred<string>()
+    vi.spyOn(api, 'gitFetch').mockReturnValue(pending.promise)
+    const refresh = vi.spyOn(useGit.getState(), 'refresh').mockResolvedValue(undefined)
+    const branches = vi.spyOn(useGit.getState(), 'loadBranches').mockResolvedValue(undefined)
+    const fetch = useGit.getState().fetch(root, 'background')
+    expect(api.gitFetch).toHaveBeenCalledOnce()
+    useGit.getState().forget(root)
+    if (!reopen) useWorkspace.setState({ roots: [], activeRootId: null })
+    pending.resolve('')
+    await fetch
+    expect(useGit.getState().branchesAt[root]).toBeUndefined()
+    expect(useTabs.getState().diffEpoch[root]).toBeUndefined()
+    expect(refresh).not.toHaveBeenCalled()
+    expect(branches).not.toHaveBeenCalled()
+  },
+)
 
 it('coalesces forced branch refreshes behind an older read and awaits the fresh snapshot', async () => {
   useWorkspace.setState({

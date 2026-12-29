@@ -290,7 +290,7 @@ pub(super) fn apply_lines(
     selected: &[SelectedLine],
 ) -> AppResult<()> {
     let abs = crate::state::resolve_in_root(path, rel)?;
-    crate::state::assert_inside(&path, &abs)?;
+    crate::state::assert_inside(path, &abs)?;
     if std::fs::symlink_metadata(&abs).is_ok_and(|meta| meta.file_type().is_symlink()) {
         return Err(AppError::c("fs.symlinkUnsupported"));
     }

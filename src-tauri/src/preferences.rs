@@ -493,6 +493,19 @@ pub fn shell_remove_repository(
     Ok(value["workspace"].clone())
 }
 
+fn backup_filename(development: bool, overwrite: bool, now: u64) -> String {
+    let stem = if development {
+        "gitgt-dev-settings"
+    } else {
+        "gitgt-settings"
+    };
+    if overwrite {
+        format!("{stem}.json")
+    } else {
+        format!("{stem}-{now}.json")
+    }
+}
+
 /// A bounded atomic backup in the explicitly configured folder. No arbitrary output path is accepted.
 #[tauri::command(async)]
 pub fn backup_preferences(app: tauri::AppHandle) -> Result<bool, String> {
@@ -529,17 +542,18 @@ pub fn backup_preferences(app: tauri::AppHandle) -> Result<bool, String> {
         return Err("Backup folder is unavailable; choose it again".into());
     }
     let folder = crate::paths::canon(folder).map_err(|e| e.to_string())?;
-    let filename = if value["configBackupMode"].as_str() == Some("overwrite") {
-        "gitgt-settings.json".to_string()
-    } else {
-        format!("gitgt-settings-{now}.json")
-    };
+    let product = crate::config();
+    let filename = backup_filename(
+        crate::development_build(&product, &app.config().identifier),
+        value["configBackupMode"].as_str() == Some("overwrite"),
+        now,
+    );
     let target = folder.join(filename);
     if fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink()) {
         return Err("Backup file cannot be a symlink".into());
     }
     let git = crate::commands::git_transfer::git_export_preferences().map_err(|e| e.to_string())?;
-    let document = json!({"format":"gitgt.preferences", "product":crate::config()["identifier"], "exportedAt":now, "preferences":value, "gitPreferences":git});
+    let document = json!({"format":"gitgt.preferences", "product":product["identifier"], "exportedAt":now, "preferences":value, "gitPreferences":git});
     save(&target, &document)?;
     value["configBackupLastAt"] = json!(now);
     save(&path, &value)?;
@@ -561,6 +575,25 @@ pub(crate) fn read_external(path: &Path) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn backups_in_the_same_folder_are_isolated_even_at_the_same_timestamp() {
+        let product = crate::config();
+        let production_id = product["identifier"].as_str().unwrap();
+        let dev_id = product["development"]["identifier"].as_str().unwrap();
+        assert!(!crate::development_build(&product, production_id));
+        assert!(crate::development_build(&product, dev_id));
+        for (overwrite, suffix) in [(true, ".json"), (false, "-123.json")] {
+            assert_eq!(
+                backup_filename(false, overwrite, 123),
+                format!("gitgt-settings{suffix}")
+            );
+            assert_eq!(
+                backup_filename(true, overwrite, 123),
+                format!("gitgt-dev-settings{suffix}")
+            );
+        }
+    }
+
     #[test]
     fn late_metadata_edits_cannot_restore_deleted_worktrees_but_new_opens_can() {
         let empty = json!({"groups":[],"tabs":[],"recent":[]});

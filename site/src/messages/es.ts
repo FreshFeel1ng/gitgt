@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Chat por árbol y modelo por tarea. El asistente opcional pide confirmar cada escritura. Tab acepta el borrador, que prioriza el índice. Revisa riesgos, compara ramas y resuelve conflictos. El chat y el brillo del borde respetan el movimiento reducido. Refresh y el doble clic en MeiMei ejecutan Fetch en todos los remotos por defecto. Puedes desactivarlo en la configuración de Git.',
+    'Conecta Antigravity CLI. En Codex, modelos y valor por defecto según la CLI y tu cuenta. Modelo por tarea y chat por árbol (3 días por defecto). El asistente opcional confirma cada escritura. Tab acepta borradores que priorizan el índice. Revisa riesgos, compara ramas y resuelve conflictos. Chat y borde respetan el movimiento reducido. Actualizar o doble clic en MeiMei ejecuta Fetch en todos los remotos por defecto. Se desactiva en Git.',
   轻量设计: 'Ligero desde el diseño',
   轻量设计说明:
     'WebView y Git del sistema, vistas bajo demanda, ajustes por fotograma, listas virtuales y lecturas limitadas y cancelables. Los proyectos inactivos liberan datos y terminan las escrituras. Las imágenes omiten el diff de texto.',
@@ -11,7 +11,7 @@ export const catalog: Record<Key, string> = {
     'Anticipa conflictos de fusión. Consulta el total pendiente por archivo, pasa de uno a otro y conserva la versión actual, entrante o ambas. Los commits nuevos ejecutan hooks por defecto y admiten reintentos. Reescribir los omite una vez.',
   个性外观: 'A tu manera',
   个性外观说明:
-    '21 paletas locales, temas claros/oscuros y una interfaz cuidada con controles alineados y navegación fluida. Fuentes independientes y ocho idiomas.',
+    '21 paletas locales, temas claros y oscuros, fuentes distintas para interfaz y diferencias y ocho idiomas.',
   软件用途: '¿Para qué sirve GitGT?',
   软件用途说明:
     'Compara commits, ramas, etiquetas y árbol de trabajo en modo de solo lectura. Publica ramas con su nuevo nombre.',
@@ -95,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Dos filas de pestañas para ordenar proyectos, cambiar grupos o abrir otra ventana.',
   暂存与历史: 'Cambios e historial',
   暂存历史说明:
-    'Sitúa el cursor sobre ↑↓ en la barra lateral para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o el botón Buscar. Prepara bloques o líneas en vista unificada o paralela. Blame resalta cambios. Sigue renombres, copia datos de commits y bloquea filtros. El gráfico alinea padres en carriles estables con tres densidades.',
+    'Pasa el cursor sobre ↑↓ para ver commits locales o del upstream. Busca cambios por texto o regex con Intro o Buscar. Doble clic para ir al commit. Prepara bloques o líneas en vista unificada o paralela. Las acciones en lote respetan el filtro de la sección. Blame resalta cambios. Sigue renombres entre páginas, copia datos de commits y fija filtros. Carriles estables y tres densidades.',
   并行工作区: 'Worktrees paralelos',
   并行工作区说明:
     'Conservar árboles de trabajo paralelos. Git-flow y Git LFS instalado por separado se cargan al abrirlos.',

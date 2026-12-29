@@ -43,17 +43,15 @@ function changed(): never {
   throw new Error(label('操作目标已变化'))
 }
 const files = (items: GitFile[]) => items.map((item) => item.path)
-function bounded(lines: string[], max = 40) {
-  const output = lines.slice(0, max).join('\n')
+const previewRows = 40
+function bounded<T>(lines: T[], format: (item: T) => string, max = previewRows) {
+  const output = lines.slice(0, max).map(format).join('\n')
   return output.length > 12000 || lines.length > max
     ? output.slice(0, 12000) + '\n' + label('仅显示部分结果')
     : output || '—'
 }
 const log = (commits: GitGraphCommit[]) =>
-  bounded(
-    commits.map((c) => [c.sha.slice(0, 12), c.author, c.subject].join(' · ')),
-    10,
-  )
+  bounded(commits, (c) => [c.sha.slice(0, 12), c.author, c.subject].join(' · '), 10)
 const identity = (status: GitStatus) =>
   [status.branch, status.head, status.operation?.label].filter(Boolean).join(' · ')
 
@@ -290,28 +288,24 @@ export async function executeAssistant(
     switch (step.action) {
       case 'status':
       case 'staged': {
-        const group = (title: string, items: GitFile[]) => [
-          title + ' (' + items.length + ')',
-          ...items.map((f) => f.status + ' ' + f.path),
-        ]
-        const staged = group(t('git.section.staged'), current.staged)
-        return bounded([
-          identity(current),
-          ...(step.action === 'staged'
-            ? staged
-            : [
-                ...group(t('git.section.conflicts'), current.conflicts),
-                ...staged,
-                ...group(t('git.section.changes'), current.changes),
-                ...group(t('git.section.untracked'), current.untracked),
-              ]),
-        ])
+        const rows: (string | GitFile)[] = [identity(current)]
+        const group = (title: string, items: GitFile[]) => {
+          if (rows.length > previewRows) return
+          // Keep one extra row so the preview can signal truncation.
+          rows.push(title + ' (' + items.length + ')', ...items.slice(0, previewRows - rows.length))
+        }
+        if (step.action === 'status') group(t('git.section.conflicts'), current.conflicts)
+        group(t('git.section.staged'), current.staged)
+        if (step.action === 'status') {
+          group(t('git.section.changes'), current.changes)
+          group(t('git.section.untracked'), current.untracked)
+        }
+        return bounded(rows, (row) => (typeof row === 'string' ? row : row.status + ' ' + row.path))
       }
       case 'branches':
         return bounded(
-          (await api.gitBranches(root, readId)).branches.map(
-            (b) => (b.current ? '* ' : '') + b.name + ' · ' + b.sha.slice(0, 12),
-          ),
+          (await api.gitBranches(root, readId)).branches,
+          (b) => (b.current ? '* ' : '') + b.name + ' · ' + b.sha.slice(0, 12),
         )
       case 'history':
         return log(

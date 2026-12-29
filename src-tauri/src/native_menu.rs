@@ -1075,7 +1075,7 @@ pub fn initialize_dock_menu(app: &tauri::AppHandle) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _ = app;
-        return macos_dock::initialize(
+        macos_dock::initialize(
             "Opened",
             "Recently opened",
             "New Window",
@@ -1084,7 +1084,7 @@ pub fn initialize_dock_menu(app: &tauri::AppHandle) -> Result<(), String> {
             "No recent repositories",
             Vec::new(),
             Vec::new(),
-        );
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -1167,7 +1167,7 @@ pub fn sync_dock_recent_projects(
             recent,
         );
         let status_result = status_menu::sync(&app, preferences, menu_bar_labels);
-        return dock_result.and(status_result);
+        dock_result.and(status_result)
     }
     #[cfg(not(target_os = "macos"))]
     {

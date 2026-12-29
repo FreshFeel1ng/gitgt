@@ -2,6 +2,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { api, type GitFile, type GitStashEntry } from '../lib/ipc'
+import * as errors from '../lib/gitErrors'
 import { applyLocale, t } from '../i18n'
 import { useGit } from '../store/git'
 import { GitStashBrowser } from './GitStashBrowser'
@@ -94,6 +95,38 @@ it('uses one preview read per stash file and cancels a pending patch once on clo
     await restore()
   }
 })
+
+it.each(['git.readFailed', 'git.readCancelled'])(
+  'allows retry after %s and identifies binary stash files without losing the revision',
+  async (code) => {
+    const report = vi.spyOn(errors, 'reportGitError').mockImplementation(() => {})
+    const diff = vi
+      .spyOn(api, 'gitGraphDiff')
+      .mockRejectedValueOnce({ code })
+      .mockResolvedValueOnce({ patch: '', binary: true, truncated: false })
+    const sha = 'a'.repeat(40)
+    const { host, restore } = await setup(
+      [{ selector: 'stash@{0}', sha, time: 1, message: 'saved work' }],
+      undefined,
+      [{ path: 'model.bin', status: 'M' }],
+    )
+    try {
+      expect(report).toHaveBeenCalledTimes(code === 'git.readFailed' ? 1 : 0)
+      expect(host.textContent).not.toContain(t('diff.loading'))
+      const retry = [...host.querySelectorAll('button')].find(
+        (button) => button.textContent === t('common.retry'),
+      )!
+      await act(async () => retry.click())
+      expect(diff).toHaveBeenCalledTimes(2)
+      expect(diff.mock.calls[1][1]).not.toBe(diff.mock.calls[0][1])
+      expect(diff.mock.calls[1].slice(2)).toEqual([sha, null, 'model.bin'])
+      expect(host.textContent).toContain(t('diff.binary'))
+      expect(host.textContent).not.toContain(t('common.retry'))
+    } finally {
+      await restore()
+    }
+  },
+)
 
 it('selects the first stash by default and places clear in the header', async () => {
   const entries: GitStashEntry[] = [

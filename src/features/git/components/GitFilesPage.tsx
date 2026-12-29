@@ -112,6 +112,7 @@ export function GitFilesPage({ root }: { root: string }) {
     [selection, setSelection] = useState<Selection>(
       saved?.selection ?? { staged: false, paths: [], anchor: '' },
     )
+  const selectedPaths = useMemo(() => new Set(selection.paths), [selection.paths])
   const [conflictIntent, setConflictIntent] = useState<Set<string>>(
       new Set(saved?.conflictIntent ?? []),
     ),
@@ -338,11 +339,16 @@ export function GitFilesPage({ root }: { root: string }) {
     [status?.conflicts],
   )
   const selectedConflict = status?.conflicts.find((file) => file.path === chosen?.file.path)
-  const conflictFiles = useMemo(() => {
-    const files = status?.conflicts ?? []
-    const term = search.toLowerCase()
-    return term ? files.filter((file) => file.path.toLowerCase().includes(term)) : files
-  }, [status?.conflicts, search])
+  const term = search.toLowerCase()
+  const filterFiles = useCallback(
+    (files: GitFile[]) =>
+      term ? files.filter((file) => file.path.toLowerCase().includes(term)) : files,
+    [term],
+  )
+  const conflictFiles = useMemo(
+    () => filterFiles(status?.conflicts ?? []),
+    [status?.conflicts, filterFiles],
+  )
   const crossFile = conflictFiles.some((file) => file !== selectedConflict)
   const [conflictView, setConflictView] = useState<{
     path: string
@@ -364,20 +370,20 @@ export function GitFilesPage({ root }: { root: string }) {
   )
   const staged = useMemo(
     () =>
-      [
+      filterFiles([
         ...(status?.staged ?? []),
         ...(status?.conflicts ?? []).filter((file) => conflictIntent.has(file.path)),
-      ].filter((file) => file.path.toLowerCase().includes(search.toLowerCase())),
-    [status, conflictIntent, search],
+      ]),
+    [status, conflictIntent, filterFiles],
   )
   const changes = useMemo(
     () =>
-      [
+      filterFiles([
         ...(status?.conflicts ?? []).filter((file) => !conflictIntent.has(file.path)),
         ...(status?.changes ?? []),
         ...(status?.untracked ?? []),
-      ].filter((file) => file.path.toLowerCase().includes(search.toLowerCase())),
-    [status, conflictIntent, search],
+      ]),
+    [status, conflictIntent, filterFiles],
   )
   const [aiLine, setAiLine] = useState<{ path: string; line: number } | null>(null)
   useEffect(() => {
@@ -600,8 +606,8 @@ export function GitFilesPage({ root }: { root: string }) {
   }
   const toggleFile = (file: GitFile, isStaged: boolean) =>
     toggle(
-      selection.staged === isStaged && selection.paths.includes(file.path)
-        ? (isStaged ? staged : changes).filter((item) => selection.paths.includes(item.path))
+      selection.staged === isStaged && selectedPaths.has(file.path)
+        ? (isStaged ? staged : changes).filter((item) => selectedPaths.has(item.path))
         : [file],
       isStaged,
     )
@@ -612,7 +618,7 @@ export function GitFilesPage({ root }: { root: string }) {
     y: number,
     anchor?: HTMLElement,
   ) => {
-    if (selection.staged !== isStaged || !selection.paths.includes(file.path))
+    if (selection.staged !== isStaged || !selectedPaths.has(file.path))
       setSelection({ staged: isStaged, paths: [file.path], anchor: file.path })
     setChosen({ file, staged: isStaged })
     setMenu({ file, staged: isStaged, x, y, anchor })
@@ -694,15 +700,30 @@ export function GitFilesPage({ root }: { root: string }) {
       true,
     )
   }
-  const selectedAiScope = menu
-    ? {
-        kind: menu.staged ? ('staged' as const) : ('changes' as const),
-        paths:
-          selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-            ? selection.paths
-            : [menu.file.path],
-      }
-    : null
+  // A filter or external Git update can move selected paths out of this list. Include
+  // collapsed children, keep selection order and never act on another section's files.
+  const menuPaths = useMemo(() => {
+    if (!menu) return []
+    const files = menu.staged ? staged : changes
+    const path = menu.file.path
+    if (!files.some((file) => file.path === path)) return []
+    if (selection.staged !== menu.staged || !selectedPaths.has(path) || selectedPaths.size === 1)
+      return [path]
+    const current = new Set(files.map((file) => file.path))
+    return selection.paths.filter((path) => current.has(path))
+  }, [menu, staged, changes, selection, selectedPaths])
+  useEffect(() => {
+    if (menu && !menuPaths.length) setMenu(null)
+  }, [menu, menuPaths])
+  const conflictMenu = Boolean(menu && conflictPaths.has(menu.file.path))
+  const actionPaths = useMemo(
+    () => menuPaths.filter((path) => conflictPaths.has(path) === conflictMenu),
+    [menuPaths, conflictPaths, conflictMenu],
+  )
+  const selectedAiScope = {
+    kind: menu?.staged ? ('staged' as const) : ('changes' as const),
+    paths: menuPaths,
+  }
   const menuItems: MenuItem[] = menu
     ? [
         ...(aiEnabled
@@ -711,34 +732,27 @@ export function GitFilesPage({ root }: { root: string }) {
                 label: aiT('AI 总结'),
                 tone: 'ai' as const,
                 icon: 'sparkle' as const,
-                onClick: () => reviewAi(root, selectedAiScope!, aiT('AI 总结')),
+                onClick: () => reviewAi(root, selectedAiScope, aiT('AI 总结')),
               },
               {
                 label: aiT('AI 检查'),
                 tone: 'ai' as const,
                 icon: 'sparkle' as const,
-                onClick: () => checkAi(root, selectedAiScope!, aiT('AI 检查')),
+                onClick: () => checkAi(root, selectedAiScope, aiT('AI 检查')),
               },
               {
                 label: aiT('加入会话'),
                 tone: 'ai' as const,
                 icon: 'sparkle' as const,
-                onClick: () => attachAi(root, selectedAiScope!, selectedAiScope!.paths.join(', ')),
+                onClick: () => attachAi(root, selectedAiScope, selectedAiScope.paths.join(', ')),
               },
-              ...(conflictPaths.has(menu.file.path)
+              ...(conflictMenu
                 ? [
                     {
                       label: aiT('AI 处理'),
                       tone: 'ai' as const,
                       icon: 'sparkle' as const,
-                      onClick: () =>
-                        aiResolve(
-                          selection.paths
-                            .filter((path) => conflictPaths.has(path))
-                            .includes(menu.file.path)
-                            ? selection.paths.filter((path) => conflictPaths.has(path))
-                            : [menu.file.path],
-                        ),
+                      onClick: () => aiResolve(actionPaths),
                     },
                   ]
                 : []),
@@ -750,7 +764,7 @@ export function GitFilesPage({ root }: { root: string }) {
           disabled: locked,
           onClick: () => toggleFile(menu.file, menu.staged),
         },
-        ...(conflictPaths.has(menu.file.path)
+        ...(conflictMenu
           ? [
               { type: 'separator' as const },
               {
@@ -771,15 +785,7 @@ export function GitFilesPage({ root }: { root: string }) {
               {
                 label: t('标记为已解决'),
                 disabled: locked,
-                onClick: () =>
-                  void useGit
-                    .getState()
-                    .markResolved(
-                      root,
-                      selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                        ? selection.paths.filter((path) => conflictPaths.has(path))
-                        : [menu.file.path],
-                    ),
+                onClick: () => void useGit.getState().markResolved(root, actionPaths),
               },
               {
                 label: t('git.regenerateMarkers'),
@@ -795,11 +801,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 danger: true,
                 disabled: locked,
                 onClick: () => {
-                  const paths =
-                    selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                      ? selection.paths.filter((path) => conflictPaths.has(path))
-                      : [menu.file.path]
-                  const selected = new Set(paths)
+                  const selected = new Set(actionPaths)
                   void discardConflictFiles(
                     (status?.conflicts ?? []).filter((file) => selected.has(file.path)),
                   )
@@ -809,13 +811,7 @@ export function GitFilesPage({ root }: { root: string }) {
                 label: t('git.removeFiles'),
                 danger: true,
                 disabled: locked,
-                onClick: () => {
-                  const paths =
-                    selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                      ? selection.paths.filter((path) => conflictPaths.has(path))
-                      : [menu.file.path]
-                  void useGit.getState().removeFiles(root, paths)
-                },
+                onClick: () => void useGit.getState().removeFiles(root, actionPaths),
               },
             ]
           : [
@@ -823,42 +819,18 @@ export function GitFilesPage({ root }: { root: string }) {
                 label: t('git.discardChanges'),
                 danger: true,
                 disabled: locked || menu.staged,
-                onClick: () =>
-                  void useGit
-                    .getState()
-                    .discardFiles(
-                      root,
-                      selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                        ? selection.paths.filter((path) => !conflictPaths.has(path))
-                        : [menu.file.path],
-                    ),
+                onClick: () => void useGit.getState().discardFiles(root, actionPaths),
               },
               {
                 label: t('git.removeFiles'),
                 danger: true,
                 disabled: locked,
-                onClick: () =>
-                  void useGit
-                    .getState()
-                    .removeFiles(
-                      root,
-                      selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                        ? selection.paths.filter((path) => !conflictPaths.has(path))
-                        : [menu.file.path],
-                    ),
+                onClick: () => void useGit.getState().removeFiles(root, actionPaths),
               },
               {
                 label: t('git.ignoreFiles'),
                 disabled: locked,
-                onClick: () =>
-                  void useGit
-                    .getState()
-                    .ignoreFiles(
-                      root,
-                      selection.staged === menu.staged && selection.paths.includes(menu.file.path)
-                        ? selection.paths.filter((path) => !conflictPaths.has(path))
-                        : [menu.file.path],
-                    ),
+                onClick: () => void useGit.getState().ignoreFiles(root, actionPaths),
               },
             ]),
         { type: 'separator' },
@@ -1166,7 +1138,7 @@ export function GitFilesPage({ root }: { root: string }) {
                     scrollPosition.current.staged = top
                   }}
                   tree={stagedTree}
-                  selected={selection.staged ? new Set(selection.paths) : new Set()}
+                  selected={selection.staged ? selectedPaths : new Set()}
                   conflicts={conflictPaths}
                   readyConflicts={readyConflicts}
                   staged
@@ -1266,7 +1238,7 @@ export function GitFilesPage({ root }: { root: string }) {
                     scrollPosition.current.changes = top
                   }}
                   tree={changesTree}
-                  selected={!selection.staged ? new Set(selection.paths) : new Set()}
+                  selected={!selection.staged ? selectedPaths : new Set()}
                   conflicts={conflictPaths}
                   readyConflicts={readyConflicts}
                   staged={false}
@@ -1736,7 +1708,7 @@ export function GitFilesPage({ root }: { root: string }) {
           </button>
         </div>
       </form>
-      {menu ? (
+      {menu && menuPaths.length > 0 ? (
         <ContextMenu
           {...menu}
           align={menu.anchor ? 'end' : 'start'}

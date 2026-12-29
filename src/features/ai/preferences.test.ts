@@ -1,3 +1,4 @@
+import { loadShellCatalog } from '../../i18n'
 import { THEME_OPTIONS, loadPalette } from '../../theme/palettes'
 import { describe, expect, it } from 'vitest'
 import {
@@ -70,6 +71,42 @@ describe('optional AI preferences', () => {
       expect(normalizeAi({ contextDays }).contextDays).toBe(3)
   })
 
+  it('keeps Antigravity CLI native across global, task and imported provider preferences', () => {
+    const route = { agent: 'antigravity', model: 'native', effort: 'high', provider: '' }
+    const settings = normalizeAi({
+      enabled: true,
+      ...route,
+      providers: [
+        { id: 'local', agent: route.agent, models: ['third-party'] },
+        { id: 'mixed', agent: route.agent, agents: [route.agent, 'codex'], models: ['custom'] },
+        { id: 'legacy', agent: 'gemini', agents: ['copilot', 'cursor'], models: ['legacy'] },
+      ],
+    })
+    expect(aiRoute(settings)).toEqual(route)
+    expect(settings.providers.map(({ agent, agents }) => [agent, agents])).toEqual([
+      ['', []],
+      ['codex', ['codex']],
+      ['gemini', ['gemini', 'copilot', 'cursor']],
+    ])
+    const catalog = [{ id: route.model, label: 'Native', efforts: ['high'] }]
+    expect(
+      modelOptions(settings, catalog, 'en').flatMap((group) =>
+        group.options.map((option) => option.id),
+      ),
+    ).toEqual(['', 'native'])
+    expect(effortOptions(settings, catalog)).toEqual(['high'])
+    for (const task of AI_TASKS) {
+      expect(taskRoute(settings, task)).toEqual(route)
+      const overrides = normalizeAi({
+        agent: 'codex',
+        provider: 'mixed',
+        model: 'custom',
+        taskRoutes: { [task]: route },
+      })
+      expect(taskRoute(overrides, task)).toEqual(route)
+    }
+  })
+
   it('migrates unsupported agents and normalizes the five icon choices', () => {
     for (const icon of AI_ICONS) expect(normalizeAi({ icon }).icon).toBe(icon)
     expect(
@@ -98,13 +135,31 @@ describe('optional AI preferences', () => {
         { id: 'other', agent: 'claude', name: 'Other', models: ['same'] },
       ],
     })
-    const groups = modelOptions(settings, [{ id: 'same', label: 'Same', efforts: ['high'] }])
+    const catalog = [
+      { id: 'same', label: 'Same', efforts: ['high'] },
+      { id: 'other', label: 'Other', efforts: ['low', 'high'] },
+    ]
+    const groups = modelOptions(settings, catalog, 'en')
     expect(
       groups
         .flatMap((group) => group.options)
         .filter((model) => model.id === 'same')
         .map((model) => model.provider),
     ).toEqual(['', 'office'])
+    expect(effortOptions(settings, catalog)).toEqual(['high', 'low'])
+    expect(effortOptions({ ...settings, provider: '' }, catalog)).toEqual(['high'])
+    const missing = modelOptions({ ...settings, provider: 'removed' }, catalog, 'en')
+    expect(missing.at(-1)?.options[0].label).toContain('Not listed')
+    expect(missing[0].options.every((entry) => !entry.provider)).toBe(true)
+    expect(
+      missing.flatMap((group) => group.options.map(({ id, provider }) => [id, provider])),
+    ).toEqual([
+      ['', ''],
+      ['same', ''],
+      ['other', ''],
+      ['same', 'office'],
+      ['same', 'removed'],
+    ])
     expect(modelSelection(modelValue('office', 'same'))).toEqual({
       provider: 'office',
       model: 'same',
@@ -112,12 +167,32 @@ describe('optional AI preferences', () => {
     expect(modelValue('office', 'same')).not.toBe(modelValue('', 'same'))
   })
 
-  it('keeps native effort IDs and uses the selected model capability', () => {
+  it('keeps native effort IDs and uses the selected model capability', async () => {
+    await loadShellCatalog('zh-CN')
     const settings = normalizeAi({ agent: 'codex', model: 'known' })
-    const catalog = [{ id: 'known', label: 'Known', efforts: ['high', 'xhigh'] }]
-    expect(effortOptions(settings, catalog)).toEqual(['high', 'xhigh'])
+    const efforts = ['high', 'xhigh', 'persistent', 'future-level']
+    const catalog = [{ id: 'known', label: 'Known', efforts }]
+    expect(effortOptions(settings, catalog)).toEqual(efforts)
     expect(effortLabel('en', '')).toBe('Default')
     expect(effortLabel('en', 'xhigh')).toBe('Extra high')
+    expect(effortLabel('en', 'persistent')).toBe('Persistent')
+    expect(effortLabel('zh-CN', 'persistent')).toBe('持续')
+    expect(effortLabel('en', 'future-level')).toBe('future-level')
+    const levels = ['None', 'Low', 'Medium', 'High', 'Extra', 'Max', 'Future']
+    const agy = normalizeAi({ agent: 'antigravity', model: 'local', effort: 'Extra' })
+    expect(agy.effort).toBe('Extra')
+    expect(effortOptions(agy, [{ id: 'local', label: 'Local', efforts: levels }])).toEqual(levels)
+    expect(levels.map((level) => effortLabel('en', level))).toEqual([
+      'None',
+      'Low',
+      'Medium',
+      'High',
+      'Extra',
+      'Maximum',
+      'Future',
+    ])
+    for (const id of ['None', 'none']) expect(effortLabel('zh-CN', id)).toBe('无')
+    for (const id of ['Extra', 'extra']) expect(effortLabel('zh-CN', id)).toBe('增强')
   })
 
   it('accepts bounded local gradient syntax and rejects CSS injection', () => {

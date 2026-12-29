@@ -128,10 +128,7 @@ pub fn git_export_preferences() -> AppResult<BTreeMap<String, String>> {
                 .params
                 .get("exitCode")
                 .is_some_and(|code| code == "128")
-                && !global_path()?.exists() =>
-        {
-            ()
-        }
+                && !global_path()?.exists() => {}
         Err(error) => return Err(error),
     }
     Ok(result)

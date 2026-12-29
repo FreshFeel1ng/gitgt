@@ -6,11 +6,11 @@ export function branchOnRemote(name: string, remote: string) {
 }
 
 export function branchesOnRemote(snapshot: GitRepositoryRefs | null, remote: string) {
-  const names = new Set<string>()
+  const tips = new Map<string, string>()
   for (const ref of snapshot?.refs ?? []) {
     if (ref.kind !== 'remote') continue
     const name = branchOnRemote(ref.name, remote)
-    if (name) names.add(name)
+    if (name) tips.set(name, ref.sha)
   }
-  return names
+  return tips
 }

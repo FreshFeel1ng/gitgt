@@ -29,12 +29,7 @@ fn head(root: &str) -> AppResult<String> {
     Ok(value.trim().into())
 }
 fn branch(root: &str) -> AppResult<String> {
-    let (ok, value) =
-        git::run_text_with_timeout(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-    if !ok {
-        return Err(AppError::c("git.detachedHead"));
-    }
-    Ok(value.trim().into())
+    git::attached_branch(root, None)?.ok_or_else(|| AppError::c("git.detachedHead"))
 }
 fn guard(root: &Path, expected_head: Option<&str>, require_clean: bool) -> AppResult<()> {
     git::require_work_repo(&root.to_string_lossy())?;
@@ -524,7 +519,7 @@ pub(super) fn execute_history_action(path: &Path, request: HistoryAction) -> App
     // Checkout resolves the confirmed target against current Git state; an unrelated HEAD
     // change while the graph refreshes cannot invalidate it. History rewrites keep their guard.
     guard(
-        &path,
+        path,
         (request.action != "checkout").then_some(request.expected_head.as_str()),
         require_clean,
     )?;
@@ -917,7 +912,7 @@ fn write_private_rebase_plan(path: &Path, data: &[u8]) -> AppResult<()> {
 
 fn execute_rebase_plan(path: &Path, mut plan: RebasePlan) -> AppResult<String> {
     let root = path.to_string_lossy().into_owned();
-    clean(&path, &plan.head)?;
+    clean(path, &plan.head)?;
     if branch(&root)? != plan.branch
         || plan.entries.is_empty()
         || plan.entries.len() > limits().normal.rebase_commits

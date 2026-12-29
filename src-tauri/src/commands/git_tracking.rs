@@ -60,7 +60,7 @@ fn page(
             &[
                 "for-each-ref",
                 "--count=1",
-                "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:short)",
+                "--format=%(refname)%00%(objectname)%00%(upstream)%00%(upstream:lstrip=2)",
                 name,
             ],
             8192,
@@ -215,7 +215,7 @@ mod tests {
             assert_eq!(result.entries.commits.len(), 1);
             assert_eq!(&result.entries.commits[0].sha, sha);
             assert_eq!(result.entries.commits[0].subject, subject);
-            assert!(result.upstream.ends_with("origin/release"));
+            assert_eq!(result.upstream, "origin/release");
             assert!(!result.entries.has_more);
         }
         assert_eq!(before, repo.git(&["status", "--porcelain=v2", "--branch"]));

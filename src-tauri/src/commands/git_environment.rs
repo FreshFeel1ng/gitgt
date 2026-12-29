@@ -488,7 +488,7 @@ fn stored_account_sources(
             };
             if !["http", "https"].contains(&url.scheme())
                 || url.host_str().is_none()
-                || !url.password().is_some_and(|secret| !secret.is_empty())
+                || url.password().is_none_or(|secret| secret.is_empty())
             {
                 continue;
             }
@@ -1249,9 +1249,7 @@ fn save_ssh_paths(
         None,
     ) {
         Err(error)
-            if value.is_empty() && error.params.get("exitCode").is_some_and(|code| code == "5") =>
-        {
-            ()
+            if value.is_empty() && error.params.get("exitCode").is_some_and(|code| code == "5") => {
         }
         result => {
             result?;

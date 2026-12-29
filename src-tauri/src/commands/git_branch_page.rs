@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{State, Window};
 
-const FORMAT: &str = "--format=%(refname)%00%(HEAD)%00%(upstream:short)%00%(objectname)%00%(committerdate:unix)%00%(upstream:track)%00%(contents:subject)%00%(symref)";
+const FORMAT: &str = "--format=%(refname)%00%(HEAD)%00%(upstream:lstrip=2)%00%(objectname)%00%(committerdate:unix)%00%(upstream:track)%00%(contents:subject)%00%(symref)";
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -84,7 +84,7 @@ pub(super) fn page(
         return Err(AppError::c("git.invalidQuery"));
     }
     let limit = limit.clamp(2, 200);
-    let (ok, head) = git::run_text_with_timeout(root, &["rev-parse", "--verify", "HEAD"])?;
+    let (ok, head) = git::run_text_cancel(root, &["rev-parse", "--verify", "HEAD"], cancel)?;
     let head = if ok {
         head.trim().to_string()
     } else {
@@ -93,13 +93,7 @@ pub(super) fn page(
     if !expected_head.is_empty() && expected_head != head {
         return Err(AppError::c("git.graphChanged"));
     }
-    let (ok, current) =
-        git::run_text_with_timeout(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-    let current = if ok {
-        current.trim().to_string()
-    } else {
-        String::new()
-    };
+    let current = git::attached_branch(root, cancel)?.unwrap_or_default();
     let query = search.to_lowercase();
     let mut pinned = Vec::new();
     if cursor.is_empty()
@@ -212,6 +206,7 @@ mod tests {
             .trim()
             .to_owned();
         let head = repo.git(&["rev-parse", "HEAD"]).trim().to_owned();
+        repo.git(&["tag", &current]);
         for index in 0..135 {
             repo.git(&[
                 "update-ref",
@@ -235,6 +230,7 @@ mod tests {
         )
         .unwrap();
         assert!(first.has_more && first.branches[0].current);
+        assert_eq!(first.current, current);
         assert_eq!(first.branches[0].name, current);
         let second = page(
             repo.path(),

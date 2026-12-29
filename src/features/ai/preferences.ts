@@ -40,7 +40,21 @@ export const AI_PRESETS = {
 } as const
 export const AI_ICONS = ['sparkles', 'star', 'robot', 'wand', 'brain'] as const
 export type AiIcon = (typeof AI_ICONS)[number]
-export const AI_AGENTS = ['codex', 'claude', 'opencode', 'gemini', 'copilot', 'cursor'] as const
+// Keep the provider editor and imported provider profiles on the same adapter list.
+// Antigravity uses the local CLI's login and model catalog exclusively.
+export const AI_PROVIDER_AGENTS = {
+  codex: 'Codex',
+  claude: 'Claude Code',
+  opencode: 'OpenCode',
+  gemini: 'Gemini CLI',
+  copilot: 'GitHub Copilot',
+  cursor: 'Cursor Agent',
+}
+type ProviderAgent = keyof typeof AI_PROVIDER_AGENTS
+const providerAgents = Object.keys(AI_PROVIDER_AGENTS) as ProviderAgent[]
+export const AI_AGENTS = [...providerAgents, 'antigravity'] as const
+export const supportsAiProvider = (id: string): id is ProviderAgent =>
+  Object.hasOwn(AI_PROVIDER_AGENTS, id)
 type AiColor = keyof typeof AI_PRESETS | 'custom'
 export const AI_CONTEXT_DAYS = productPreferences.aiContextDays
 export type AiPreferences = AiRoute & {
@@ -123,12 +137,13 @@ export function normalizeAi(value: unknown): AiPreferences {
     const agents = Array.isArray(item.agents)
       ? item.agents
           .filter(
-            (agent): agent is string =>
-              typeof agent === 'string' && AI_AGENTS.includes(agent as (typeof AI_AGENTS)[number]),
+            (agent): agent is ProviderAgent =>
+              typeof agent === 'string' && supportsAiProvider(agent),
           )
-          .slice(0, AI_AGENTS.length)
+          .slice(0, providerAgents.length)
       : []
-    const legacyAgent = AI_AGENTS.find((candidate) => candidate === item.agent) ?? agents[0] ?? ''
+    const legacyAgent =
+      providerAgents.find((candidate) => candidate === item.agent) ?? agents[0] ?? ''
     const models = Array.isArray(item.models)
       ? item.models
           .map((model) => string(model, 200))

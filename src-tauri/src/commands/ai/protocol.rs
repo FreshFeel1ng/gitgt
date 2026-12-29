@@ -1,8 +1,10 @@
+mod catalog;
 use super::{
     process::Process,
     providers::{self, Provider, Route},
 };
 use crate::error::{AppError, AppResult};
+pub(super) use catalog::invalidate_codex_models;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -66,6 +68,27 @@ struct Turn<'a> {
     result: Reply,
 }
 
+fn request_error(error: &Value, fallback: &str) -> AppError {
+    for detail in [
+        error,
+        &error["data"],
+        &error["error"],
+        &error["data"]["error"],
+    ] {
+        if detail["code"] == "model_not_found"
+            || detail["subreason"] == "model_not_in_accessible_catalog"
+        {
+            return AppError::c("ai.modelUnavailable");
+        }
+    }
+    super::agent_error(
+        error["message"]
+            .as_str()
+            .or_else(|| error.as_str())
+            .unwrap_or(fallback),
+    )
+}
+
 impl Turn<'_> {
     fn send(&self, value: Value) -> AppResult<()> {
         self.process.send(&value)
@@ -124,11 +147,7 @@ impl Turn<'_> {
             let value = self.next()?;
             if value["id"].as_u64() == Some(id) && value.get("method").is_none() {
                 if let Some(error) = value.get("error") {
-                    return Err(super::agent_error(
-                        error["message"]
-                            .as_str()
-                            .unwrap_or("Agent protocol request failed."),
-                    ));
+                    return Err(request_error(error, "Agent protocol request failed."));
                 }
                 return Ok(value["result"].clone());
             }
@@ -239,6 +258,16 @@ fn usage_difference(total: &Usage, previous: &Usage) -> Usage {
     }
 }
 
+fn initialize_codex(turn: &mut Turn<'_>) -> AppResult<String> {
+    let info = turn.request(
+        1,
+        "initialize",
+        json!({"clientInfo":{"name":"gitgt","title":"GitGT","version":env!("CARGO_PKG_VERSION")}}),
+    )?;
+    turn.send(json!({"method":"initialized"}))?;
+    Ok(info["userAgent"].as_str().unwrap_or_default().to_owned())
+}
+
 fn codex(
     turn: &mut Turn<'_>,
     route: &Route,
@@ -250,18 +279,20 @@ fn codex(
     baseline: Option<&Usage>,
 ) -> AppResult<()> {
     let resuming = !session.is_empty();
-    turn.request(
-        1,
-        "initialize",
-        json!({"clientInfo":{"name":"gitgt","title":"GitGT","version":env!("CARGO_PKG_VERSION")}}),
-    )?;
-    turn.send(json!({"method":"initialized"}))?;
+    let client = initialize_codex(turn)?;
     let mut params = json!({"cwd":root,"sandbox":"read-only","approvalPolicy":"never"});
     if !interactive {
         params["ephemeral"] = json!(true);
     }
     if !route.model.is_empty() {
         params["model"] = json!(route.model);
+    } else if route.provider.is_empty() {
+        if let Some(model) = turn.implicit_codex_model(&client) {
+            params["model"] = model["id"].clone();
+        }
+        if turn.cancel.load(std::sync::atomic::Ordering::Acquire) {
+            return Err(AppError::new("Agent request cancelled."));
+        }
     }
     let result = if session.is_empty() {
         turn.request(2, "thread/start", params.clone())?
@@ -307,11 +338,14 @@ fn codex(
     let mut completed = false;
     loop {
         let data = turn.next()?;
+        if data.get("method").is_none() && matches!(data["id"].as_u64(), Some(5..=7)) {
+            // A bounded metadata request may finish after the turn has started.
+            continue;
+        }
         if data.get("error").is_some() && data.get("method").is_none() {
-            return Err(super::agent_error(
-                data["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex could not start the turn; check its model and account."),
+            return Err(request_error(
+                &data["error"],
+                "Codex could not start the turn; check its model and account.",
             ));
         }
         if data["id"] == 4 && data.get("method").is_none() {
@@ -424,10 +458,9 @@ fn codex(
                     data["params"]["turn"]["status"].as_str(),
                     Some("failed" | "interrupted" | "cancelled" | "incomplete")
                 ) {
-                    return Err(super::agent_error(
-                        data["params"]["turn"]["error"]["message"]
-                            .as_str()
-                            .unwrap_or("Codex turn failed."),
+                    return Err(request_error(
+                        &data["params"]["turn"]["error"],
+                        "Codex turn failed.",
                     ));
                 }
                 return Ok(());
@@ -479,14 +512,21 @@ fn claude(turn: &mut Turn<'_>, prompt: &str) -> AppResult<()> {
     }
 }
 
-fn config_options(session: &Value) -> Vec<Value> {
-    session["configOptions"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
+fn config_option<'a>(session: &'a Value, category: &str) -> Option<&'a Value> {
+    let options = session["configOptions"].as_array()?;
+    options
+        .iter()
+        .find(|o| o["category"] == category)
+        .or_else(|| {
+            options.iter().find(|o| {
+                o["id"] == category
+                    || (category == "thought_level"
+                        && matches!(o["id"].as_str(), Some("variant" | "reasoning" | "effort")))
+            })
+        })
 }
 
-fn option_values(option: &Value) -> Vec<Value> {
+fn option_values(option: &Value) -> impl Iterator<Item = &Value> {
     option["options"]
         .as_array()
         .into_iter()
@@ -494,10 +534,41 @@ fn option_values(option: &Value) -> Vec<Value> {
         .flat_map(|value| {
             value["options"]
                 .as_array()
-                .cloned()
-                .unwrap_or_else(|| vec![value.clone()])
+                .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
         })
-        .collect()
+}
+
+fn set_acp_option(
+    turn: &mut Turn<'_>,
+    session: &mut Value,
+    id: u64,
+    category: &str,
+    value: &str,
+) -> AppResult<()> {
+    if let Some(option) = config_option(session, category) {
+        if option["currentValue"] == value {
+            return Ok(());
+        }
+        let next = turn.request(
+            id,
+            "session/set_config_option",
+            json!({"sessionId":turn.result.session,"configId":option["id"],"value":value}),
+        )?;
+        if next["configOptions"].is_array() {
+            session["configOptions"] = next["configOptions"].clone();
+        }
+    } else if category == "model" && session["models"].is_object() {
+        turn.request(
+            id,
+            "session/set_model",
+            json!({"sessionId":turn.result.session,"modelId":value}),
+        )?;
+    } else {
+        return Err(AppError::new(
+            "The installed ACP Agent does not support this model setting.",
+        ));
+    }
+    Ok(())
 }
 
 fn acp_setup(turn: &mut Turn<'_>, root: &Path, session: &str) -> AppResult<Value> {
@@ -544,6 +615,13 @@ fn acp(
     recovery: &str,
 ) -> AppResult<()> {
     let mut result = acp_setup(turn, root, session)?;
+    if route.agent == "antigravity"
+        && config_option(&result, "mode").is_some_and(|mode| {
+            matches!(mode["currentValue"].as_str(), Some("auto" | "accept-edits"))
+        })
+    {
+        set_acp_option(turn, &mut result, 7, "mode", "default")?;
+    }
     let model = if route.agent == "opencode" && !route.provider.is_empty() {
         format!("gitgt-custom/{}", route.model)
     } else {
@@ -556,35 +634,7 @@ fn acp(
         if value.is_empty() {
             continue;
         }
-        let options = config_options(&result);
-        let option = options.iter().find(|option| {
-            option["category"] == category
-                || (category == "thought_level"
-                    && matches!(
-                        option["id"].as_str(),
-                        Some("variant" | "reasoning" | "effort")
-                    ))
-        });
-        if let Some(option) = option {
-            let next = turn.request(
-                id,
-                "session/set_config_option",
-                json!({"sessionId":turn.result.session,"configId":option["id"],"value":value}),
-            )?;
-            if next["configOptions"].is_array() {
-                result = next;
-            }
-        } else if category == "model" && result["models"].is_object() {
-            turn.request(
-                id,
-                "session/set_model",
-                json!({"sessionId":turn.result.session,"modelId":value}),
-            )?;
-        } else {
-            return Err(AppError::new(
-                "The installed ACP Agent does not support this model setting.",
-            ));
-        }
+        set_acp_option(turn, &mut result, id, category, value)?;
     }
     let prompt = if turn.result.recovered && !recovery.is_empty() {
         recovery
@@ -596,9 +646,7 @@ fn acp(
         let data = turn.next()?;
         if data["id"] == 6 && data.get("method").is_none() {
             if let Some(error) = data.get("error") {
-                return Err(super::agent_error(
-                    error["message"].as_str().unwrap_or("ACP request failed."),
-                ));
+                return Err(request_error(error, "ACP request failed."));
             }
             if matches!(
                 data["result"]["stopReason"].as_str(),
@@ -724,6 +772,9 @@ fn start(
         "gemini" | "copilot" => {
             command.arg("--acp");
         }
+        "antigravity" => {
+            command.args(["acp", "--sandbox", "--disable-telemetry"]);
+        }
         "cursor" => {
             command.arg("acp");
         }
@@ -771,6 +822,12 @@ pub fn execute(
         _ => acp(&mut turn, route, root, prompt, session, recovery),
     };
     if let Err(mut error) = outcome {
+        if error.code == "ai.modelUnavailable"
+            && route.agent == "codex"
+            && route.provider.is_empty()
+        {
+            invalidate_codex_models();
+        }
         if turn.result.recovered {
             error.params.insert("aiRecoveryAttempted", "true".into());
         }
@@ -782,23 +839,45 @@ pub fn execute(
     Ok(turn.result)
 }
 
-pub fn codex_config(app: &AppHandle, route: &Route, root: &Path) -> AppResult<Value> {
+pub fn codex_models(
+    app: &AppHandle,
+    route: &Route,
+    root: &Path,
+) -> AppResult<(Value, Option<Value>)> {
+    let catalog = providers::model_catalog(route).unwrap_or_else(|_| json!([]));
     let cancel = AtomicBool::new(false);
+    let Ok(process) = start(app, route, None, root, "", false) else {
+        return Ok((catalog, None));
+    };
     let mut turn = Turn {
-        process: start(app, route, None, root, "", false)?,
+        process,
         cancel: &cancel,
         deadline: Instant::now() + Duration::from_secs(8),
         events: None,
         result: Reply::default(),
     };
-    turn.request(
-        1,
-        "initialize",
-        json!({"clientInfo":{"name":"gitgt","version":env!("CARGO_PKG_VERSION")}}),
-    )?;
-    turn.send(json!({"method":"initialized"}))?;
-    let result = turn.request(2, "config/read", json!({"includeLayers":false}))?;
-    Ok(result["config"].clone())
+    let Ok(client) = initialize_codex(&mut turn) else {
+        return Ok((catalog, None));
+    };
+    let config = turn.codex_config();
+    if let Some(mut models) = config
+        .as_ref()
+        .and_then(|c| turn.account_models(c, &client))
+    {
+        // The debug list supplies window sizes, never extra choices for this account.
+        for model in &mut models {
+            if let Some(info) = catalog
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|m| m["id"] == model["id"])
+            {
+                model["contextWindow"] = info["contextWindow"].clone();
+            }
+        }
+        return Ok((Value::Array(models), None));
+    }
+    Ok((catalog, config))
 }
 
 pub fn acp_models(app: &AppHandle, route: &Route, root: &Path) -> AppResult<Value> {
@@ -811,22 +890,40 @@ pub fn acp_models(app: &AppHandle, route: &Route, root: &Path) -> AppResult<Valu
         result: Reply::default(),
     };
     let result = acp_setup(&mut turn, root, "")?;
-    let options = config_options(&result);
-    if let Some(option) = options.iter().find(|option| option["category"] == "model") {
-        let efforts: Vec<_> = options
-            .iter()
-            .filter(|option| {
-                matches!(option["category"].as_str(), Some("thought_level"))
-                    || option["id"] == "variant"
-            })
-            .flat_map(option_values)
-            .filter_map(|value| value["value"].as_str().map(str::to_owned))
-            .collect();
-        return Ok(json!(option_values(option)
-            .iter()
+    acp_catalog(&mut turn, result, route)
+}
+
+fn acp_catalog(turn: &mut Turn<'_>, mut result: Value, route: &Route) -> AppResult<Value> {
+    if let Some(option) = config_option(&result, "model") {
+        let initial = option["currentValue"].clone();
+        let mut models: Vec<_> = option_values(option)
+            .filter(|m| m["value"].as_str().is_some_and(|s| !s.is_empty() && s.len() <= 200))
             .take(100)
-            .map(|model| json!({"id":model["value"],"label":model["name"],"efforts":efforts}))
-            .collect::<Vec<_>>()));
+            .map(|m| json!({"id":m["value"],"label":m["name"],"efforts":[],"isDefault":m["value"] == initial}))
+            .collect();
+        // Antigravity advertises thinking levels for the active model only. Ask only about
+        // the selected model, inside this disposable discovery session, without a prompt.
+        let per_model = route.agent == "antigravity";
+        if per_model && !route.model.is_empty() && models.iter().any(|m| m["id"] == route.model) {
+            set_acp_option(turn, &mut result, 4, "model", &route.model)?;
+        }
+        let active = config_option(&result, "model").and_then(|o| o["currentValue"].as_str());
+        let efforts: Vec<_> = config_option(&result, "thought_level")
+            .into_iter()
+            .flat_map(option_values)
+            .filter_map(|o| {
+                o["value"]
+                    .as_str()
+                    .filter(|s| !s.is_empty() && s.len() <= 64)
+            })
+            .take(16)
+            .collect();
+        for model in &mut models {
+            if !per_model || model["id"].as_str() == active {
+                model["efforts"] = json!(efforts);
+            }
+        }
+        return Ok(Value::Array(models));
     }
     Ok(json!(result["models"]["availableModels"]
         .as_array()
@@ -840,6 +937,19 @@ pub fn acp_models(app: &AppHandle, route: &Route, root: &Path) -> AppResult<Valu
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    #[test]
+    fn protocol_errors_keep_model_rejections_even_without_a_descriptive_message() {
+        for error in [
+            json!({"code":"model_not_found","message":"invalid"}),
+            json!({"data":{"subreason":"model_not_in_accessible_catalog"}}),
+            json!({"data":{"error":{"code":"model_not_found"}}}),
+        ] {
+            let result = request_error(&error, "failed");
+            assert_eq!(result.code, "ai.modelUnavailable");
+            assert!(result.params.is_empty());
+        }
+    }
+
     #[test]
     fn recovery_is_specific_to_session_and_context_errors() {
         for error in [
@@ -857,6 +967,44 @@ mod tests {
         ] {
             assert!(!recoverable_session_error(error));
         }
+    }
+
+    #[test]
+    fn implicit_chatgpt_model_uses_current_account_once_before_submitting() {
+        let script = r#"read -r line
+printf '%s\n' '{"id":1,"result":{}}'
+read -r line
+read -r line
+printf '%s\n' '{"id":5,"result":{"config":{"model":"obsolete"}}}'
+read -r line
+printf '%s\n' '{"id":6,"result":{"account":{"type":"chatgpt","name":"fixture"}}}'
+read -r line
+case "$line" in *model/list*) ;; *) exit 1;; esac
+printf '%s\n' '{"id":7,"result":{"data":[{"model":"other"},{"model":"available","isDefault":true}],"nextCursor":null}}'
+read -r line
+case "$line" in *'"model":"available"'*) ;; *) exit 2;; esac
+printf '%s\n' '{"id":2,"result":{"thread":{"id":"new"}}}'
+read -r line
+case "$line" in *'"effort":"low"'*) ;; *) exit 3;; esac
+printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"reply"}}' '{"method":"turn/completed","params":{"turn":{"status":"completed"}}}'"#;
+        let mut command = crate::proc::command("/bin/sh");
+        command.args(["-c", script]);
+        let cancel = AtomicBool::new(false);
+        let mut turn = Turn {
+            process: Process::spawn(command).unwrap(),
+            cancel: &cancel,
+            deadline: Instant::now() + Duration::from_secs(3),
+            events: None,
+            result: Reply::default(),
+        };
+        let route = Route {
+            agent: "codex".into(),
+            effort: "low".into(),
+            ..Default::default()
+        };
+        codex(&mut turn, &route, Path::new("/"), "hi", "", "", true, None).unwrap();
+        assert_eq!(turn.result.text, "reply");
+        assert!(route.model.is_empty());
     }
 
     #[test]
@@ -889,7 +1037,10 @@ printf '%s\n' '{"id":4,"result":{"turn":{"id":"current"}}}' '{"method":"turn/sta
             };
             codex(
                 &mut turn,
-                &Route::default(),
+                &Route {
+                    model: "explicit".into(),
+                    ..Default::default()
+                },
                 Path::new("/"),
                 "prompt",
                 "existing",
@@ -934,7 +1085,10 @@ printf '%s\n' '{"method":"item/agentMessage/delta","params":{"itemId":"progress"
         };
         codex(
             &mut turn,
-            &Route::default(),
+            &Route {
+                model: "explicit".into(),
+                ..Default::default()
+            },
             Path::new("/"),
             "prompt",
             "",
@@ -968,7 +1122,10 @@ printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"hello"}}' 
         };
         codex(
             &mut turn,
-            &Route::default(),
+            &Route {
+                model: "explicit".into(),
+                ..Default::default()
+            },
             Path::new("/"),
             "prompt",
             "old",
@@ -993,6 +1150,94 @@ printf '%s\n' '{"method":"item/agentMessage/delta","params":{"delta":"hello"}}' 
                 ..Usage::default()
             }
         );
+    }
+
+    #[test]
+    fn antigravity_discovery_tracks_only_the_selected_models_thinking_levels() {
+        let session = json!({"configOptions":[
+            {"id":"model","currentValue":"native","options":[{"group":"g","options":[
+                {"value":"native","name":"First"},{"value":"second","name":"Second"}
+            ]}]},
+            {"id":"thought_level","options":[{"value":"Low"}]}
+        ]});
+        for model in ["", "native", "second", "missing"] {
+            let mut command = crate::proc::command("/bin/sh");
+            command.args(["-c", r#"read -r line
+case "$line" in *'"value":"second"'*) ;; *) exit 1;; esac
+printf '%s\n' '{"id":4,"result":{"configOptions":[{"id":"model","currentValue":"second"},{"category":"thought_level","id":"effort","options":[{"value":"Extra"}]}]}}'"#]);
+            let cancel = AtomicBool::new(false);
+            let mut turn = Turn {
+                process: Process::spawn(command).unwrap(),
+                cancel: &cancel,
+                deadline: Instant::now() + Duration::from_secs(3),
+                events: None,
+                result: Reply::default(),
+            };
+            let route = Route {
+                agent: "antigravity".into(),
+                model: model.into(),
+                ..Default::default()
+            };
+            let models = acp_catalog(&mut turn, session.clone(), &route).unwrap();
+            assert_eq!(models[0]["isDefault"], true);
+            assert_eq!(models[1]["isDefault"], false);
+            let (active, expected) = if model == "second" {
+                (1usize, "Extra")
+            } else {
+                (0, "Low")
+            };
+            assert_eq!(models[active]["efforts"], json!([expected]));
+            assert_eq!(models[1 - active]["efforts"], json!([]));
+        }
+    }
+
+    #[test]
+    fn antigravity_restores_the_session_and_sets_mode_model_and_effort_before_prompt() {
+        let script = r#"read -r line
+printf '%s\n' '{"id":1,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}'
+read -r line
+case "$line" in *session/load*) ;; *) exit 1;; esac
+printf '%s\n' '{"id":2,"result":{"configOptions":[{"id":"mode","currentValue":"auto"},{"id":"model","currentValue":"native"}]}}'
+read -r line
+case "$line" in *'"configId":"mode"'*'"value":"default"'*) ;; *) exit 2;; esac
+printf '%s\n' '{"id":7,"result":{}}'
+read -r line
+case "$line" in *'"configId":"model"'*'"value":"picked"'*) ;; *) exit 3;; esac
+printf '%s\n' '{"id":4,"result":{"configOptions":[{"id":"model","currentValue":"picked"},{"id":"thought_level","currentValue":"Low"}]}}'
+read -r line
+case "$line" in *'"configId":"thought_level"'*'"value":"Extra"'*) ;; *) exit 4;; esac
+printf '%s\n' '{"id":5,"result":{}}'
+read -r line
+case "$line" in *session/prompt*) ;; *) exit 5;; esac
+printf '%s\n' '{"method":"session/request_permission","id":8,"params":{}}'
+read -r line
+case "$line" in *cancelled*) ;; *) exit 6;; esac
+printf '%s\n' '{"method":"session/update","params":{"sessionId":"prior","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"reply"}}}}' '{"id":6,"result":{"stopReason":"end_turn","usage":{"inputTokens":7,"outputTokens":3}}}'"#;
+        let mut command = crate::proc::command("/bin/sh");
+        command.args(["-c", script]);
+        let cancel = AtomicBool::new(false);
+        let mut turn = Turn {
+            process: Process::spawn(command).unwrap(),
+            cancel: &cancel,
+            deadline: Instant::now() + Duration::from_secs(3),
+            events: None,
+            result: Reply::default(),
+        };
+        let route = Route {
+            agent: "antigravity".into(),
+            model: "picked".into(),
+            effort: "Extra".into(),
+            ..Default::default()
+        };
+        acp(&mut turn, &route, Path::new("/"), "question", "prior", "").unwrap();
+        assert_eq!(turn.result.session, "prior");
+        assert_eq!(turn.result.text, "reply");
+        assert_eq!(turn.result.usage.unwrap().output, 3);
+        let error = request_error(
+            &json!({"code":-32000,"message":"Authentication required"}),
+            "failed",
+        );
+        assert_eq!(error.code, "ai.credentialsMissing");
     }
 
     #[test]

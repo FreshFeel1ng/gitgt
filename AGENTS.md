@@ -74,6 +74,8 @@ extra scope or override product contracts.
 - Code reviews explicitly inspect memory/resource lifetimes and processing logic: listeners, timers,
   tasks, subprocess pipes, cancellation/disposal, retained caches/collections, bounds, races, error paths,
   state invalidation and recovery. Add focused regression properties for defects found and fixed.
+- On Windows, each AI coding session should check the [open Agent detection issue](docs/windows-performance-checklist.md#agent-detection)
+  until a fix is verified on a Windows machine. Record the result without blocking unrelated work.
 - Windows performance investigations follow [the reusable checklist](docs/windows-performance-checklist.md):
   separate Git/IPC/UI paint/automation capture and host-load measurements, count the WebView2 process tree,
   use source Dev, and keep mutating Git performance tests in disposable repositories. Do not claim Mac parity

@@ -1065,6 +1065,73 @@ it('applies shift-selected delete, discard and ignore to every selected file', a
   expect(ignore).toHaveBeenCalledWith(repository, ['one.txt', 'three.txt', 'two.txt'])
 })
 
+it.each(['staged', 'changes'] as const)(
+  'limits %s menu actions to the current filter and section, including collapsed children',
+  async (section) => {
+    const files = ['one.txt', 'hidden.ts', 'moved.txt', 'src/two.txt'].map((path) => ({
+      path,
+      status: 'M',
+    }))
+    status = { ...blank(), [section]: files }
+    gitFilesNavigation.set(repository, {
+      message: '',
+      amend: false,
+      skipHooks: false,
+      signOff: false,
+      push: false,
+      tree: true,
+      search: '',
+      width: 0.42,
+      upper: 0.48,
+    })
+    await render()
+    const tree = host.querySelectorAll('[role="tree"]')[section === 'staged' ? 0 : 1]
+    await click(tree.querySelector('[role="treeitem"][title="src"]'))
+    await act(async () =>
+      tree.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true, cancelable: true }),
+      ),
+    )
+    const filter = host.querySelector<HTMLInputElement>(`[aria-label="${t('git.filterFiles')}"]`)!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        filter,
+        '.TXT',
+      )
+      filter.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(tree.querySelector('[title="src/two.txt"]')).toBeNull()
+    expect(tree.querySelectorAll('[aria-selected="true"]')).toHaveLength(2)
+    const open = () =>
+      act(async () =>
+        tree
+          .querySelector('[role="treeitem"][title="one.txt"]')!
+          .dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })),
+      )
+    await open()
+    // The index changed outside GitGT while the menu was open.
+    status = {
+      ...blank(),
+      [section]: files.filter((file) => file.path !== 'moved.txt'),
+      [section === 'staged' ? 'changes' : 'staged']: [files[2]],
+    }
+    await act(async () => useGit.setState({ statuses: { [repository]: status } }))
+    const remove = vi.spyOn(useGit.getState(), 'removeFiles').mockResolvedValue(undefined)
+    await click(
+      [...document.querySelectorAll('[role="menu"] button')].find(
+        (button) => button.textContent === t('git.removeFiles'),
+      ) ?? null,
+    )
+    expect(remove).toHaveBeenCalledExactlyOnceWith(repository, ['one.txt', 'src/two.txt'])
+    remove.mockRestore()
+    await open()
+    expect(document.querySelector('[role="menu"]')).not.toBeNull()
+    status = { ...status, [section]: [files[1], files[3]] }
+    await act(async () => useGit.setState({ statuses: { [repository]: status } }))
+    expect(document.querySelector('[role="menu"]')).toBeNull()
+  },
+)
+
 it('keeps Cmd/Ctrl+A selection within the focused staged or changed file region', async () => {
   status = {
     ...blank(),

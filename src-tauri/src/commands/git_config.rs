@@ -1,5 +1,6 @@
 use super::{
     git::{run_text_with_timeout, run_with_timeout, NET_TIMEOUT},
+    git_graph::{limits, run_command_timeout, strings},
     git_ui::{validate_identity, GitIdentity},
 };
 use crate::{
@@ -11,8 +12,6 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, VecDeque},
     path::{Path, PathBuf},
-    process::Stdio,
-    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, State};
 
@@ -82,49 +81,26 @@ fn context_git(
     if let Some(root) = root {
         command.args(["-C", root]);
     }
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(args);
     if let Some(file) = file {
         command.env("GIT_CONFIG_GLOBAL", file);
     }
-    let mut command_log =
-        root.and_then(|root| super::git_command_history::start_command(root, &command));
-    let mut child = command
-        .spawn()
-        .map_err(|e| AppError::p("git.spawnFailed", [("error", e.to_string())]))?;
-    let started = Instant::now();
-    while child.try_wait()?.is_none() {
-        if started.elapsed() > Duration::from_secs(20) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(AppError::c("git.readTimeout"));
+    // Repeated settings and includes can fill the pipe before Git exits.
+    match run_command_timeout(
+        &mut command,
+        root.unwrap_or_default(),
+        &strings(args),
+        limits().structured_bytes,
+        None,
+        None,
+        20,
+    ) {
+        Ok(bytes) => Ok((true, String::from_utf8_lossy(&bytes).trim().to_owned())),
+        Err(mut error) if error.params.contains_key("exitCode") => {
+            Ok((false, error.params.remove("message").unwrap_or_default()))
         }
-        std::thread::sleep(Duration::from_millis(16));
+        Err(error) => Err(error),
     }
-    let output = child.wait_with_output()?;
-    if let Some(log) = command_log.take() {
-        let detail = (!output.status.success())
-            .then(|| format!("Git exited with code {:?}", output.status.code()));
-        log.finish(
-            output.status.success(),
-            output.status.code(),
-            &output.stdout,
-            &output.stderr,
-            detail.as_deref(),
-        );
-    }
-    let text = if output.status.success() {
-        &output.stdout
-    } else {
-        &output.stderr
-    };
-    Ok((
-        output.status.success(),
-        String::from_utf8_lossy(text).trim().to_owned(),
-    ))
 }
 #[cfg(test)]
 fn value(key: &str, file: Option<&Path>) -> AppResult<String> {
@@ -135,8 +111,8 @@ fn truth(value: &str, fallback: bool) -> bool {
     match value {
         "true" | "yes" | "on" | "1" => true,
         "false" | "no" | "off" | "0" => false,
-        "" => fallback,
-        other => other.parse::<u32>().map(|v| v > 0).unwrap_or(fallback),
+        "" => false,
+        other => other.parse::<i32>().map(|v| v != 0).unwrap_or(fallback),
     }
 }
 const PREFERENCE_KEYS: &str = "^(merge\\.(log|ff)|pull\\.rebase|fetch\\.prune|submodule\\.recurse|gitgt\\.(mergeautocommit|refreshfetchall|autorefresh|backgroundfetch|disablesubmodulerecursion|fetchallremotes|fetchtags))$";
@@ -158,16 +134,20 @@ fn config_values(file: Option<&Path>, root: Option<&str>) -> AppResult<HashMap<S
         return Err(AppError::new(text));
     }
     Ok(text
-        .split('\0')
-        .filter_map(|entry| entry.split_once('\n'))
-        .map(|(key, value)| (key.to_lowercase(), value.to_owned()))
+        .split_terminator('\0')
+        .map(|entry| {
+            // Git encodes a bare key (true) without a separator, but an
+            // explicitly empty value (false) with a trailing newline.
+            let (key, value) = entry.split_once('\n').unwrap_or((entry, "true"));
+            (key.to_ascii_lowercase(), value.to_ascii_lowercase())
+        })
         .collect())
 }
 fn from_values(values: &HashMap<String, String>, fallback: &GitPreferences) -> GitPreferences {
     let boolean = |key: &str, default: bool| {
         values
             .get(key)
-            .map(|value| value.is_empty() || truth(value, default))
+            .map(|value| truth(value, default))
             .unwrap_or(default)
     };
     GitPreferences {
@@ -180,10 +160,8 @@ fn from_values(values: &HashMap<String, String>, fallback: &GitPreferences) -> G
         pull_rebase: values
             .get("pull.rebase")
             .map(|value| {
-                matches!(
-                    value.as_str(),
-                    "true" | "1" | "merges" | "preserve" | "interactive"
-                )
+                matches!(value.as_str(), "merges" | "preserve" | "interactive")
+                    || truth(value, false)
             })
             .unwrap_or(fallback.pull_rebase),
         auto_refresh: boolean("gitgt.autorefresh", fallback.auto_refresh),
@@ -589,6 +567,24 @@ mod tests {
         );
         assert!(option("core.hooksPath", true).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn config_drains_large_outputs_and_obeys_git_boolean_syntax() {
+        let repo = super::super::git_test_repo::TestRepo::new();
+        let global = repo.root.join("isolated-global");
+        let contents = format!(
+            "[gitgt]\n{} refreshFetchAll = FALSE\n backgroundFetch =\n disableSubmoduleRecursion\n[pull]\n rebase = YeS\n",
+            " refreshFetchAll = true\n".repeat(10_000)
+        );
+        std::fs::write(&global, &contents).unwrap();
+        for root in [None, Some(repo.path())] {
+            let values = config_values(Some(&global), root).unwrap();
+            let settings = from_values(&values, &GitPreferences::default());
+            assert!(!settings.refresh_fetch_all && !settings.background_fetch);
+            assert!(settings.disable_submodule_recursion && settings.pull_rebase);
+        }
+        assert_eq!(std::fs::read_to_string(&global).unwrap(), contents);
     }
 
     #[test]

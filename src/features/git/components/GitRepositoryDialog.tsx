@@ -85,7 +85,7 @@ export function GitRepositoryDialog({
   const [cleanup, setCleanup] = useState(false)
   const [branchWorkflow, setBranchWorkflow] = useState<GitDialog | null>(null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({}),
-    [selected, setSelected] = useState<Set<string>>(new Set()),
+    [selected, setSelected] = useState(new Map<string, GitRepositoryRef>()),
     [tags, setTags] = useState(false),
     [force, setForce] = useState(false),
     [deleteRemote, setDeleteRemote] = useState(false)
@@ -107,7 +107,6 @@ export function GitRepositoryDialog({
     false,
     mode === 'branches',
   )
-  const selectedRecords = useRef(new Map<string, GitRepositoryRef>())
   const locateRequest = useRef('')
   const worktreeRequest = useRef(0)
   const readWorktreeBranches = useCallback(async () => {
@@ -131,6 +130,7 @@ export function GitRepositoryDialog({
   useEffect(
     () => () => {
       if (locateRequest.current) void api.gitCancelRead(locateRequest.current).catch(() => {})
+      locateRequest.current = ''
     },
     [root],
   )
@@ -147,6 +147,8 @@ export function GitRepositoryDialog({
       if (locateRequest.current === request && errorCode(error) !== 'git.readCancelled')
         reportGitError(error, root)
       return false
+    } finally {
+      if (locateRequest.current === request) locateRequest.current = ''
     }
   }
   const switchBranch = async (ref: GitRepositoryRef, skipConfirmation = false) => {
@@ -275,11 +277,6 @@ export function GitRepositoryDialog({
       }
     }
     setDrafts(next)
-    if (mode === 'push')
-      setSelected(
-        (current) =>
-          new Set([...current].filter((key) => snapshot.refs.some((ref) => id(ref) === key))),
-      )
   }, [pushSnapshot, remote])
   useEffect(() => {
     const node = list.current
@@ -309,11 +306,12 @@ export function GitRepositoryDialog({
     previousTop.current = list.current?.scrollTop ?? 0
   }, [branchPages.removed, branchPages.prepended])
   const refs = useMemo(() => {
+    const query = search.toLowerCase()
     const visible = (snapshot?.refs ?? []).filter(
       (ref) =>
         (mode !== 'push' || ref.kind === 'local') &&
         (mode !== 'branches' || refFilter === 'all' || ref.kind === refFilter) &&
-        ref.name.toLowerCase().includes(search.toLowerCase()),
+        (!query || ref.name.toLowerCase().includes(query)),
     )
     if (!snapshot?.current) return visible
     return orderBranchesForDisplay(
@@ -424,14 +422,14 @@ export function GitRepositoryDialog({
     () => branchesOnRemote(pushSnapshot, remote),
     [pushSnapshot, remote],
   )
+  const destinationLabel = (branch: string) =>
+    branch && !remoteBranches.has(branch) ? t('git.repo.newRemoteBranch', { branch }) : branch
   const setAll = (targets: GitRepositoryRef[], checked: boolean) =>
     setSelected((current) => {
-      const next = new Set(current)
+      const next = new Map(current)
       for (const ref of targets.filter(eligible)) {
-        if (checked) {
-          next.add(id(ref))
-          selectedRecords.current.set(id(ref), ref)
-        } else next.delete(id(ref))
+        if (checked) next.set(id(ref), ref)
+        else next.delete(id(ref))
       }
       return next
     })
@@ -452,7 +450,7 @@ export function GitRepositoryDialog({
   const selection =
     mode === 'push'
       ? (snapshot?.refs.filter((ref) => ref.kind === 'local' && drafts[ref.name]?.selected) ?? [])
-      : [...selectedRecords.current.values()].filter((ref) => selected.has(id(ref)))
+      : [...selected.values()]
   const submitLabel =
     mode === 'push'
       ? force
@@ -483,12 +481,7 @@ export function GitRepositoryDialog({
             local: ref.name,
             remote: drafts[ref.name].remote.trim(),
             sha: ref.sha,
-            remoteSha:
-              snapshot.refs.find(
-                (other) =>
-                  other.kind === 'remote' &&
-                  other.name === `${remote}/${drafts[ref.name].remote.trim()}`,
-              )?.sha ?? null,
+            remoteSha: remoteBranches.get(drafts[ref.name].remote.trim()) ?? null,
             track: drafts[ref.name].track,
           })),
           tags,
@@ -547,9 +540,11 @@ export function GitRepositoryDialog({
       let failure = false
       const ok = await branchMutation(root, 'delete-branches', async () => {
         const result = await api.gitDeleteSelection(root, selection, deleteRemote, force)
-        setSelected(
-          (current) => new Set([...current].filter((key) => !result.completed.includes(key))),
-        )
+        setSelected((current) => {
+          const next = new Map(current)
+          for (const key of result.completed) next.delete(key)
+          return next
+        })
         if (result.error) {
           failure = true
           reportGitError(result.error, root, title)
@@ -806,16 +801,6 @@ export function GitRepositoryDialog({
                           : ''
                       const draft = drafts[ref.name]
                       const destination = draft?.remote ?? ''
-                      const destinations =
-                        mode === 'push'
-                          ? [
-                              ...new Set([
-                                ref.name,
-                                ...remoteBranches,
-                                ...(destination ? [destination] : []),
-                              ]),
-                            ]
-                          : []
                       const destinationExists = remoteBranches.has(destination)
                       const onlyLocal = mode === 'branches' && ref.kind === 'local' && !ref.upstream
                       const usedByWorktree =
@@ -915,14 +900,7 @@ export function GitRepositoryDialog({
                             onChange={(checked) =>
                               mode === 'push'
                                 ? selectPushRows([ref], checked)
-                                : setSelected((current) => {
-                                    const next = new Set(current)
-                                    if (checked) {
-                                      next.add(id(ref))
-                                      selectedRecords.current.set(id(ref), ref)
-                                    } else next.delete(id(ref))
-                                    return next
-                                  })
+                                : setAll([ref], checked)
                             }
                           />
                           <span
@@ -959,6 +937,7 @@ export function GitRepositoryDialog({
                                   destination && !destinationExists ? 'text-muted' : undefined
                                 }
                                 value={destination}
+                                valueLabel={destinationLabel(destination)}
                                 disabled={locked}
                                 onPick={(value) =>
                                   updatePushRows([ref], (branch, current) => ({
@@ -967,12 +946,14 @@ export function GitRepositoryDialog({
                                     track: !branch.upstream || current.track,
                                   }))
                                 }
-                                options={destinations.map((branch) => ({
-                                  id: branch,
-                                  label: !remoteBranches.has(branch)
-                                    ? t('git.repo.newRemoteBranch', { branch })
-                                    : branch,
-                                }))}
+                                options={() => {
+                                  const names = new Set([ref.name, ...remoteBranches.keys()])
+                                  if (destination) names.add(destination)
+                                  return Array.from(names, (id) => ({
+                                    id,
+                                    label: destinationLabel(id),
+                                  }))
+                                }}
                               />
                               <span className="flex items-center justify-center">
                                 <Checkbox
@@ -1189,9 +1170,8 @@ export function GitRepositoryDialog({
             const branch = 'branch' in branchWorkflow ? branchWorkflow.branch : null
             if (branch) {
               const branchId = id(branch)
-              selectedRecords.current.delete(branchId)
               setSelected((current) => {
-                const next = new Set(current)
+                const next = new Map(current)
                 next.delete(branchId)
                 return next
               })

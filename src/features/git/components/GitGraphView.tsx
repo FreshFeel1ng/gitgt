@@ -2042,6 +2042,8 @@ export function GitGraphView({
     gitGraphFollowTargets.delete(root)
     resolvedQuery.current = null
     pendingLocationIntent.current = intent
+    // Reselecting a scope or leaving a pending code search may keep every filter unchanged.
+    setReload((revision) => revision + 1)
   }
   const changeSearch = (value: string) => {
     pendingLocationIntent.current = null
@@ -2739,12 +2741,9 @@ export function GitGraphView({
                     : {}),
                 })
               }
-              const sameScopeQuery =
-                scope === nextScope && branch === nextBranch && remoteMode === nextRemoteMode
               setScope(nextScope)
               setBranch(nextBranch)
               if (remoteMode !== nextRemoteMode) setRemoteMode(nextRemoteMode)
-              if (sameScopeQuery) setReload((revision) => revision + 1)
             }}
             options={[
               { id: 'all', label: t('git.graph.all'), tone: 'emphasis' },
@@ -3040,7 +3039,7 @@ export function GitGraphView({
                       onDoubleClick={(event) =>
                         event.shiftKey || event.ctrlKey || event.metaKey
                           ? undefined
-                          : displayedSearching || codeActive
+                          : displayedSearching || searching || codeActive
                             ? locateSearchResult(row.commit.sha)
                             : openAction(row.commit, 'checkout')
                       }

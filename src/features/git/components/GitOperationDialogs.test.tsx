@@ -98,6 +98,24 @@ it('uses the reference Fetch defaults and passes all three choices without a pre
   })
   expect(close).toHaveBeenCalledOnce()
 })
+it.each(['', 'team/shared/main'])(
+  'uses the exact configured Fetch remote for upstream "%s"',
+  async (upstream) => {
+    vi.mocked(api.gitRepositoryRefs).mockResolvedValue({
+      ...refs,
+      defaultFetchRemote: 'team/shared',
+      refs: [{ ...refs.refs[0], upstream }],
+      remotes: ['origin', 'team', 'team/shared'].map((name) => ({ name, url: '/test/' + name })),
+    })
+    vi.mocked(api.gitProjectPreferences).mockResolvedValue({ ...defaults, fetchAllRemotes: false })
+    await act(async () => renderer.render(<GitFetchDialog root="/repo" onClose={() => {}} />))
+    await click([...host.querySelectorAll<HTMLButtonElement>('button')].at(-1)!)
+    expect(api.gitFetch).toHaveBeenCalledWith(
+      '/repo',
+      expect.objectContaining({ remote: 'team/shared', expectedUrl: '/test/team/shared' }),
+    )
+  },
+)
 it('discards a late Fetch metadata read after the repository changes', async () => {
   let finish!: (data: GitRepositoryRefs) => void
   vi.mocked(api.gitRepositoryRefs)

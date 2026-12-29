@@ -32,8 +32,10 @@ function fetchedBranchName(target: GitBranchTarget): string {
     ? target.name
     : target.name.split('/').slice(1).join('/') || target.name
 }
-const readEpochs = new Map<string, object>()
-function readEpoch(root: string) {
+type ConfigReads = Partial<Record<'identity' | 'preferences', Promise<void>>>
+const globalReads: ConfigReads = {}
+const readEpochs = new Map<string, ConfigReads>()
+function readEpoch(root: string): ConfigReads {
   const epoch = readEpochs.get(root) ?? {}
   readEpochs.set(root, epoch)
   return epoch
@@ -62,6 +64,35 @@ const refreshAgain = new Set<string>(),
   branchesAgain = new Set<string>(),
   branchMutationsInProgress = new Set<string>()
 const open = (root: string) => useWorkspace.getState().roots.some((item) => item.id === root)
+export const projectPreferencesPending = (root: string) =>
+  Boolean(readEpochs.get(root)?.preferences)
+// View mount, settings dialogs and focus changes may read the same config concurrently.
+// Share ordinary reads and let only the latest forced read publish its result.
+function readConfiguration<T>(
+  root: string,
+  kind: keyof ConfigReads,
+  force: boolean,
+  load: () => Promise<T>,
+  apply: (value: T) => void,
+): Promise<void> {
+  const scope = root ? readEpoch(root) : globalReads
+  const previous = scope[kind]
+  if (!force && previous) return previous
+  const current = (): boolean =>
+    scope[kind] === pending && (!root || (open(root) && readEpochs.get(root) === scope))
+  const pending = load()
+    .then((value) => {
+      if (current()) apply(value)
+    })
+    .catch((error) => {
+      if (current()) reportGitError(error, root)
+    })
+    .finally(() => {
+      if (scope[kind] === pending) delete scope[kind]
+    })
+  scope[kind] = pending
+  return pending
+}
 export const commitIdentity = (root: string): GitIdentity | null =>
   useGit.getState().temporaryIdentities[root] ??
   useGit.getState().identities[root]?.effective ??
@@ -338,7 +369,12 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
           // A forced request can arrive just after the active read checks its
           // repeat flag but before its cleanup runs. Preserve that request and
           // drain it here instead of returning a stale status snapshot.
-          if (force && refreshAgain.delete(target) && open(target))
+          if (
+            force &&
+            epoch === readEpochs.get(target) &&
+            refreshAgain.delete(target) &&
+            open(target)
+          )
             await get().refresh(target, true, followHead)
           return
         }
@@ -402,17 +438,18 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
   isIndexPending: (root) => Boolean(get().indexPending[root]),
   loadBranches: async (root, force = false) => {
     if (!open(root)) return
+    const epoch = readEpoch(root)
     const pending = branchReads.get(root)
     if (pending) {
       if (force) branchesAgain.add(root)
       await pending
       // Keep a forced ref refresh that raced the active read's final loop
       // check, so Pull cannot proceed with stale branch refs.
-      if (force && branchesAgain.delete(root) && open(root)) await get().loadBranches(root, true)
+      if (force && epoch === readEpochs.get(root) && branchesAgain.delete(root) && open(root))
+        await get().loadBranches(root, true)
       return
     }
     if (!force && get().branches[root] && Date.now() - (get().branchesAt[root] ?? 0) < 30000) return
-    const epoch = readEpoch(root)
     set((state) => ({ branchesLoading: { ...state.branchesLoading, [root]: true } }))
     const read = (async () => {
       do {
@@ -460,15 +497,13 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
   loadIdentity: async (root, force = false) => {
     if (!force && get().identities[root]) return
     if (!open(root)) return
-    const epoch = readEpoch(root)
-    try {
-      const info = await api.gitIdentity(root)
-      if (open(root) && epoch === readEpochs.get(root))
-        set((state) => ({ identities: { ...state.identities, [root]: info } }))
-    } catch (error) {
-      if (open(root) && epoch === readEpochs.get(root) && errorCode(error) !== 'git.readCancelled')
-        reportGitError(error, root)
-    }
+    return readConfiguration(
+      root,
+      'identity',
+      force,
+      () => api.gitIdentity(root),
+      (info) => set((state) => ({ identities: { ...state.identities, [root]: info } })),
+    )
   },
   setTemporaryIdentity: (root, identity) =>
     set((state) => {
@@ -484,16 +519,15 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
       delete temporaryIdentities[root]
       return { temporaryIdentities }
     }),
-  loadPreferences: async () => {
-    try {
-      set({ preferences: await api.gitPreferences() })
-    } catch (error) {
-      reportGitError(error)
-    }
-  },
+  loadPreferences: (force = false) =>
+    readConfiguration('', 'preferences', force, api.gitPreferences, (preferences) =>
+      set({ preferences }),
+    ),
   setPreferences: async (patch) => {
     try {
-      set({ preferences: await api.gitSetPreferences(patch) })
+      const preferences = await api.gitSetPreferences(patch)
+      delete globalReads.preferences
+      set({ preferences })
     } catch (error) {
       reportGitError(error)
     }
@@ -501,21 +535,23 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
   loadProjectPreferences: async (root, force = false) => {
     if (!force && get().projectPreferences[root]) return
     if (!open(root)) return
-    const epoch = readEpoch(root)
-    try {
-      const value = await api.gitProjectPreferences(root)
-      if (open(root) && epoch === readEpochs.get(root))
-        set((state) => ({ projectPreferences: { ...state.projectPreferences, [root]: value } }))
-    } catch (error) {
-      if (open(root) && epoch === readEpochs.get(root) && errorCode(error) !== 'git.readCancelled')
-        reportGitError(error, root)
-    }
+    return readConfiguration(
+      root,
+      'preferences',
+      force,
+      () => api.gitProjectPreferences(root),
+      (value) =>
+        set((state) => ({ projectPreferences: { ...state.projectPreferences, [root]: value } })),
+    )
   },
   setProjectPreferences: async (root, patch) => {
+    const epoch = open(root) ? readEpoch(root) : undefined
     try {
       const value = await api.gitSetProjectPreferences(root, patch)
-      if (open(root))
+      if (epoch && open(root) && epoch === readEpochs.get(root)) {
+        delete epoch.preferences
         set((state) => ({ projectPreferences: { ...state.projectPreferences, [root]: value } }))
+      }
       return true
     } catch (error) {
       reportGitError(error, root)
@@ -876,17 +912,23 @@ export const useGit: UseBoundStore<StoreApi<State>> = create<State>((set, get) =
   },
   fetch: async (root, source) => {
     if (source === 'background') {
-      if (get().busy || get().isIndexPending(root)) return
+      if (!open(root) || get().busy || get().isIndexPending(root)) return
+      const epoch = readEpoch(root)
       try {
         await api.gitFetch(root, source)
+        if (!open(root) || epoch !== readEpochs.get(root)) return
         const before = useTabs.getState().diffEpoch[root] ?? 0
         get().invalidateBranches(root)
         await Promise.allSettled([get().refresh(root, true), get().loadBranches(root, true)])
-        if (open(root) && (useTabs.getState().diffEpoch[root] ?? 0) === before)
+        if (
+          open(root) &&
+          epoch === readEpochs.get(root) &&
+          (useTabs.getState().diffEpoch[root] ?? 0) === before
+        )
           useTabs.getState().bump(root)
       } catch (error) {
         // Keep background fetch failures out of the UI while retaining the software failure.
-        logGitError(error, root, t('git.fetchBranch'))
+        if (errorCode(error) !== 'git.readCancelled') logGitError(error, root, t('git.fetchBranch'))
       }
     } else await fetchRepository(root, source)
   },

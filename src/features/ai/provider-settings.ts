@@ -8,16 +8,13 @@ import {
   runConnectionTest,
   setAiResult,
 } from './connection-test'
-import type { AiPreferences, AiProvider, AiRoute } from './preferences'
-
-const compatibleAgents = {
-  codex: 'Codex',
-  claude: 'Claude Code',
-  opencode: 'OpenCode',
-  gemini: 'Gemini CLI',
-  copilot: 'GitHub Copilot',
-  cursor: 'Cursor Agent',
-}
+import {
+  AI_PROVIDER_AGENTS,
+  supportsAiProvider,
+  type AiPreferences,
+  type AiProvider,
+  type AiRoute,
+} from './preferences'
 const MAX_PROVIDERS = 12
 const MAX_MODELS = 40
 let open = false
@@ -39,7 +36,7 @@ export function renderProviderSettings(t: Translator) {
         ${row(
           h(t('兼容 Agent')),
           `<select data-provider-agents multiple size="3" aria-label="${h(t('兼容 Agent'))}">${Object.entries(
-            compatibleAgents,
+            AI_PROVIDER_AGENTS,
           )
             .map(([id, name]) => `<option value="${id}">${name}</option>`)
             .join('')}</select>`,
@@ -171,7 +168,12 @@ export function bindProviderSettings(
     prepareConnectionTest(
       testButton,
       route,
-      Boolean(!busy && url.value.trim() && (saved || key.value.trim() || localhost)),
+      Boolean(
+        !busy &&
+        supportsAiProvider(route.agent) &&
+        url.value.trim() &&
+        (saved || key.value.trim() || localhost),
+      ),
       t,
       'provider',
       unsaved ? draftId : '',
@@ -275,7 +277,7 @@ export function bindProviderSettings(
   agents.addEventListener('change', editedFields)
   addButton.addEventListener('click', () => {
     open = true
-    const defaultAgent = Object.hasOwn(compatibleAgents, settings.agent) ? settings.agent : 'codex'
+    const defaultAgent = supportsAiProvider(settings.agent) ? settings.agent : 'codex'
     selectProvider({
       id: crypto.randomUUID(),
       name: '',
@@ -330,7 +332,7 @@ export function bindProviderSettings(
       setAiResult(feedback, 'error', t('供应商地址无效'))
       return
     }
-    if (!Object.hasOwn(compatibleAgents, next.agent)) return
+    if (!supportsAiProvider(next.agent)) return
     const previous = savedProvider()
     const replacement = { ...next, name: next.name || base.hostname, baseUrl: base.href }
     const secret = key.value.trim()

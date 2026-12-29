@@ -117,11 +117,11 @@ impl GitReads {
         }
         // The UI uses a UUID (optionally prefixed) for each request. Do not carry
         // a late stop over to the next use of a reusable legacy identifier.
-        if !key
+        if key
             .1
             .rsplit(':')
             .next()
-            .is_some_and(|s| uuid::Uuid::try_parse(s).is_ok())
+            .is_none_or(|s| uuid::Uuid::try_parse(s).is_err())
         {
             return;
         }
@@ -1073,7 +1073,7 @@ fn read_refs(
     let mut state = state.lines();
     let head = state.next().unwrap_or_default().to_owned();
     let branch = if head.is_empty() {
-        probe(&["symbolic-ref", "--quiet", "--short", "HEAD"])?
+        git::attached_branch(root, Some(cancel))?.unwrap_or_default()
     } else {
         state
             .next()
@@ -1979,10 +1979,7 @@ pub fn git_graph_files(
             let mut reader = BufReader::new(stdout);
             let mut files = Vec::new();
             let mut seen = 0usize;
-            loop {
-                let Some(status) = record(&mut reader, 0, 32)? else {
-                    break;
-                };
+            while let Some(status) = record(&mut reader, 0, 32)? {
                 let Some(path) = record(&mut reader, 0, 16 * 1024)? else {
                     break;
                 };
@@ -2019,34 +2016,6 @@ pub fn git_graph_files(
     })
 }
 
-fn graph_blob_size(
-    root: &str,
-    spec: &str,
-    cancel: Option<&AtomicBool>,
-) -> AppResult<Option<usize>> {
-    let args = strings(&["cat-file", "-s", spec]);
-    match bounded(root, &args, 1024, cancel) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes)
-            .trim()
-            .parse::<usize>()
-            .map(Some)
-            .map_err(|_| AppError::c("git.readFailed")),
-        Err(error)
-            if error
-                .params
-                .get("exitCode")
-                .is_some_and(|code| code == "128")
-                && error.params.get("message").is_some_and(|message| {
-                    message.contains("does not exist")
-                        || message.contains("exists on disk, but not in")
-                }) =>
-        {
-            Ok(None)
-        }
-        Err(error) => Err(error),
-    }
-}
-
 fn batch_check_nul_unsupported(error: &AppError) -> bool {
     if !error.params.contains_key("exitCode") {
         return false;
@@ -2078,7 +2047,11 @@ fn graph_blob_sizes(
         input.push(0);
     }
 
-    let args = strings(&["cat-file", "--batch-check=%(objectsize)", "-Z"]);
+    let args = strings(&[
+        "cat-file",
+        "--batch-check=%(objecttype) %(objectsize)",
+        "-Z",
+    ]);
     let mut command = git_cmd(root);
     command.args(&args);
     let output_cap = specs
@@ -2098,9 +2071,13 @@ fn graph_blob_sizes(
     ) {
         Ok(output) => output,
         Err(error) if batch_check_nul_unsupported(&error) => {
-            return specs
-                .iter()
-                .map(|spec| graph_blob_size(root, spec, cancel))
+            return std::iter::once(sha)
+                .chain(parent)
+                .map(|revision| {
+                    super::git_images::object_size(revision, rel, |args, cap| {
+                        bounded(root, &strings(args), cap, cancel)
+                    })
+                })
                 .collect()
         }
         Err(error) => return Err(error),
@@ -2112,9 +2089,14 @@ fn graph_blob_sizes(
         let entry = record(&mut reader, 0, spec.len().saturating_add(64))?
             .ok_or_else(|| AppError::c("git.readFailed"))?;
         let entry = String::from_utf8_lossy(&entry);
-        if let Ok(size) = entry.parse::<usize>() {
-            sizes.push(Some(size));
-        } else if entry == format!("{spec} missing") {
+        if let Some(size) = entry.strip_prefix("blob ") {
+            sizes.push(Some(
+                size.parse().map_err(|_| AppError::c("git.readFailed"))?,
+            ));
+        } else if entry.starts_with("tree ")
+            || entry.starts_with("commit ")
+            || entry == format!("{spec} missing")
+        {
             sizes.push(None);
         } else {
             return Err(AppError::c("git.readFailed"));
@@ -2137,7 +2119,7 @@ pub fn git_graph_diff(
     let root_path = state.authorize(&root)?;
     valid_sha(&sha)?;
     let abs = crate::state::resolve_in_root(&root_path, &rel)?;
-    crate::state::assert_inside(&root_path, &abs)?;
+    crate::state::assert_preview_inside(&root_path, &abs)?;
     let root = root_path.to_string_lossy().into_owned();
     let guard = read_job(&state, &window, &root, &request_id)?;
     if let Some(parent) = &parent {
@@ -2161,7 +2143,7 @@ pub fn git_graph_diff(
         });
     }
     let mut args = strings(&[
-        "--literal-pathspecs",
+        "--no-literal-pathspecs",
         "show",
         "--format=",
         "--no-show-signature",
@@ -2174,7 +2156,7 @@ pub fn git_graph_diff(
     if let Some(parent) = parent {
         valid_sha(&parent)?;
         args = strings(&[
-            "--literal-pathspecs",
+            "--no-literal-pathspecs",
             "diff",
             "--no-color",
             "--no-ext-diff",
@@ -2184,7 +2166,8 @@ pub fn git_graph_diff(
             &parent,
         ]);
     }
-    args.extend([sha, "--".into(), rel]);
+    args.extend([sha, "--".into()]);
+    args.extend(git::file_pathspecs(&rel));
     let bytes = match bounded(&root, &args, preview.bytes, Some(&guard.job.cancel)) {
         Ok(bytes) => bytes,
         Err(error) if error.code == "git.outputLimit" => {
@@ -2232,7 +2215,7 @@ pub fn git_graph_blame(
 ) -> AppResult<FileBlame> {
     let root_path = state.authorize(&root)?;
     let abs = crate::state::resolve_in_root(&root_path, &rel)?;
-    crate::state::assert_inside(&root_path, &abs)?;
+    crate::state::assert_preview_inside(&root_path, &abs)?;
     let root = root_path.to_string_lossy().into_owned();
     let guard = read_job(&state, &window, &root, &request_id)?;
     let max = if light { 1500 } else { 3000 };
@@ -2513,6 +2496,9 @@ mod tests {
         let repo = super::super::git_test_repo::TestRepo::new();
         let modified_path = "src/unusual name.txt";
         let added_path = "added file.txt";
+        repo.write("src", "old file");
+        let file = repo.commit("file");
+        std::fs::remove_file(repo.root.join("src")).unwrap();
         std::fs::create_dir_all(repo.root.join("src")).unwrap();
         repo.write(modified_path, "old");
         repo.write("removed.txt", "gone");
@@ -2524,6 +2510,10 @@ mod tests {
         repo.git(&["rm", "removed.txt"]);
         let current = repo.commit("change file set");
         let cancel = AtomicBool::new(false);
+        assert_eq!(
+            graph_blob_sizes(repo.path(), &parent, Some(&file), "src", Some(&cancel)).unwrap(),
+            vec![None, Some("old file".len())]
+        );
 
         let modified = graph_blob_sizes(
             repo.path(),
@@ -2563,7 +2553,11 @@ mod tests {
     }
     #[test]
     fn batch_check_falls_back_only_when_git_does_not_support_nul_mode() {
-        let args = strings(&["cat-file", "--batch-check=%(objectsize)", "-Z"]);
+        let args = strings(&[
+            "cat-file",
+            "--batch-check=%(objecttype) %(objectsize)",
+            "-Z",
+        ]);
         let unsupported = AppError::git("repo", &args, Some(129), "error: unknown switch 'Z'");
         assert!(batch_check_nul_unsupported(&unsupported));
         let invalid_object = AppError::git("repo", &args, Some(128), "fatal: bad object");

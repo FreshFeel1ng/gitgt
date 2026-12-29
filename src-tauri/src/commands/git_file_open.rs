@@ -86,37 +86,7 @@ pub(crate) fn remove_temporary(directory: &Path) -> std::io::Result<()> {
     }
     std::fs::remove_dir_all(directory)
 }
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn pending_and_opened_copies_are_bounded_and_cleaned_without_touching_unowned_files() {
-        let repo = super::super::git_test_repo::TestRepo::new();
-        repo.write("keep.txt", "unowned");
-        let state = AppState::default();
-        let mut copies = Vec::new();
-        for index in 0..9 {
-            let directory = repo.root.join(format!("copy-{index}"));
-            std::fs::create_dir(&directory).unwrap();
-            let path = directory.join("snapshot.txt");
-            std::fs::write(&path, "readonly snapshot").unwrap();
-            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-            permissions.set_readonly(true);
-            std::fs::set_permissions(path, permissions).unwrap();
-            state.retain_external_file(directory.clone());
-            copies.push(directory);
-        }
-        assert!(!copies[0].exists());
-        state.release_external_file(&copies[1]);
-        assert!(!copies[1].exists());
-        state.cleanup_external_files();
-        assert!(copies.iter().all(|path| !path.exists()));
-        assert_eq!(
-            std::fs::read_to_string(repo.root.join("keep.txt")).unwrap(),
-            "unowned"
-        );
-    }
-}
+
 #[cfg(target_os = "macos")]
 fn choose_application(app: &AppHandle, path: &Path, title: &str) -> AppResult<bool> {
     use tauri_plugin_dialog::DialogExt;
@@ -260,5 +230,37 @@ mod windows {
             ));
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn pending_and_opened_copies_are_bounded_and_cleaned_without_touching_unowned_files() {
+        let repo = super::super::git_test_repo::TestRepo::new();
+        repo.write("keep.txt", "unowned");
+        let state = AppState::default();
+        let mut copies = Vec::new();
+        for index in 0..9 {
+            let directory = repo.root.join(format!("copy-{index}"));
+            std::fs::create_dir(&directory).unwrap();
+            let path = directory.join("snapshot.txt");
+            std::fs::write(&path, "readonly snapshot").unwrap();
+            let mut permissions = std::fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(path, permissions).unwrap();
+            state.retain_external_file(directory.clone());
+            copies.push(directory);
+        }
+        assert!(!copies[0].exists());
+        state.release_external_file(&copies[1]);
+        assert!(!copies[1].exists());
+        state.cleanup_external_files();
+        assert!(copies.iter().all(|path| !path.exists()));
+        assert_eq!(
+            std::fs::read_to_string(repo.root.join("keep.txt")).unwrap(),
+            "unowned"
+        );
     }
 }

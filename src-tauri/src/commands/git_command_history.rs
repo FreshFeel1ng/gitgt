@@ -660,11 +660,11 @@ impl CommandRecorder {
         self.record.exit_code = exit_code;
         self.record.duration_ms = self.started.elapsed().as_millis().min(u64::MAX as u128) as u64;
         self.record.stdout = bounded_text(
-            &strip_ansi(&String::from_utf8_lossy(stdout)),
+            strip_ansi(&String::from_utf8_lossy(stdout)),
             limits().output_bytes,
         );
         self.record.stderr = bounded_text(
-            &strip_ansi(&String::from_utf8_lossy(stderr)),
+            strip_ansi(&String::from_utf8_lossy(stderr)),
             limits().output_bytes,
         );
         self.record.result = result
@@ -1006,11 +1006,7 @@ fn bounded_text(value: impl AsRef<str>, max_bytes: usize) -> String {
 fn truncated_text(value: &str, max_bytes: usize) -> String {
     let marker = OUTPUT_TRUNCATED;
     let end = max_bytes.saturating_sub(marker.len());
-    let mut boundary = end.min(value.len());
-    while !value.is_char_boundary(boundary) {
-        boundary = boundary.saturating_sub(1);
-    }
-    format!("{}{}", &value[..boundary], marker)
+    format!("{}{}", crate::text::prefix(value, end), marker)
 }
 
 fn sanitize_text(value: &str) -> String {

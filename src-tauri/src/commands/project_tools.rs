@@ -81,9 +81,9 @@ pub fn git_reveal_file(state: State<'_, AppState>, root: String, rel: String) ->
 }
 pub(crate) fn open_directory(root: &Path) -> AppResult<()> {
     #[cfg(target_os = "macos")]
-    let status = proc::command("open").arg(&root).status();
+    let status = proc::command("open").arg(root).status();
     #[cfg(windows)]
-    let status = proc::command("explorer").arg(&root).status();
+    let status = proc::command("explorer").arg(root).status();
     let status = status?;
     if !cfg!(windows) && !status.success() {
         return Err(AppError::c("fs.revealStatus"));

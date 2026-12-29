@@ -26,6 +26,7 @@ pub struct RepositoryRefs {
     refs: Vec<RepositoryRef>,
     remotes: Vec<super::git_config::GitRemote>,
     default_push_remote: String,
+    default_fetch_remote: String,
     tag_snapshot: String,
 }
 
@@ -37,6 +38,27 @@ fn configured_remote(
     let (ok, value) = run_text_with_timeout(root, &["config", "--get", key])?;
     let name = value.trim();
     Ok((ok && remotes.iter().any(|remote| remote.name == name)).then(|| name.to_owned()))
+}
+
+// The branch remote is authoritative even if branch.merge is unset or two
+// remote names share a prefix. Share this choice with the preview and Fetch.
+pub(super) fn resolve_default_fetch_remote(
+    root: &str,
+    current: &str,
+    remotes: &[super::git_config::GitRemote],
+) -> AppResult<String> {
+    if remotes.len() > 1 && !current.is_empty() {
+        if let Some(remote) = configured_remote(root, &format!("branch.{current}.remote"), remotes)?
+        {
+            return Ok(remote);
+        }
+    }
+    Ok(remotes
+        .iter()
+        .find(|r| r.name == "origin")
+        .or_else(|| remotes.first())
+        .map(|r| r.name.clone())
+        .unwrap_or_default())
 }
 
 fn resolve_default_push_remote(
@@ -73,7 +95,7 @@ fn repository_refs(
         root,
         &strings(&[
             "for-each-ref",
-            "--format=%(refname)%00%(objectname)%00%(upstream:short)%00%(symref)",
+            "--format=%(refname)%00%(objectname)%00%(upstream:lstrip=2)%00%(symref)",
             "refs/heads/",
             "refs/remotes/",
             "refs/tags/",
@@ -111,9 +133,10 @@ fn repository_refs(
         }
     }
     let (ok, head) = run_text_with_timeout(root, &["rev-parse", "--verify", "HEAD"])?;
-    let current = current(root).unwrap_or_default();
+    let current = super::git::attached_branch(root, cancel)?.unwrap_or_default();
     let remotes = super::git_config::remotes(root)?;
     let default_push_remote = resolve_default_push_remote(root, &current, &remotes)?;
+    let default_fetch_remote = resolve_default_fetch_remote(root, &current, &remotes)?;
     Ok(RepositoryRefs {
         head: if ok {
             head.trim().into()
@@ -124,6 +147,7 @@ fn repository_refs(
         refs,
         remotes,
         default_push_remote,
+        default_fetch_remote,
         tag_snapshot: format!("{:x}", tags.finalize()),
     })
 }
@@ -760,11 +784,7 @@ pub fn git_stash_clear(state: State<'_, AppState>, root: String) -> AppResult<()
     Ok(())
 }
 fn current(root: &str) -> AppResult<String> {
-    let (ok, name) = run_text_with_timeout(root, &["symbolic-ref", "--quiet", "--short", "HEAD"])?;
-    if !ok {
-        return Err(AppError::c("git.noCurrentBranch"));
-    }
-    Ok(name.trim().to_owned())
+    current_branch_if_attached(root)?.ok_or_else(|| AppError::c("git.noCurrentBranch"))
 }
 pub(super) fn validate_name(root: &str, name: &str) -> AppResult<()> {
     if name.is_empty() || name.starts_with('-') {
@@ -946,11 +966,7 @@ pub fn git_fetch_branch(
     fetch_branch(&root.to_string_lossy(), &target)
 }
 fn current_branch_if_attached(root: &str) -> AppResult<Option<String>> {
-    match current(root) {
-        Ok(branch) => Ok(Some(branch)),
-        Err(error) if error.code == "git.noCurrentBranch" => Ok(None),
-        Err(error) => Err(error),
-    }
+    super::git::attached_branch(root, None)
 }
 pub(super) fn branch_is_checked_out(root: &str, name: &str) -> AppResult<bool> {
     let (ok, worktrees) = run_text_with_timeout(root, &["worktree", "list", "--porcelain", "-z"])?;
@@ -1910,6 +1926,38 @@ mod selection_tests {
         assert!(repo.root.join("side.txt").is_file());
         assert!(repo.root.join("topic.txt").is_file());
     }
+    #[test]
+    fn fetch_preview_selects_the_exact_configured_remote_even_without_an_upstream() {
+        let repo = TestRepo::new();
+        repo.write("a", "a");
+        repo.commit("base");
+        repo.git(&["tag", "main"]);
+        for remote in ["origin", "team", "team/shared"] {
+            repo.git(&["remote", "add", remote, repo.path()]);
+        }
+        for (configured, expected) in [
+            ("team/shared", "team/shared"),
+            ("team", "team"),
+            ("missing", "origin"),
+            (".", "origin"),
+        ] {
+            repo.git(&["config", "branch.main.remote", configured]);
+            assert_eq!(
+                repository_refs(repo.path(), None)
+                    .unwrap()
+                    .default_fetch_remote,
+                expected
+            );
+        }
+        repo.git(&["switch", "--detach"]);
+        assert_eq!(
+            repository_refs(repo.path(), None)
+                .unwrap()
+                .default_fetch_remote,
+            "origin"
+        );
+    }
+
     #[test]
     fn selected_pull_fetches_only_local_test_remote_and_rejects_stale_url() {
         let remote = super::super::git_test_repo::TestRepo::new();

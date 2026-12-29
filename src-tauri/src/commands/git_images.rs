@@ -160,20 +160,51 @@ fn revision(
     limit: usize,
     cancel: &AtomicBool,
 ) -> AppResult<Option<Vec<u8>>> {
-    read_revision(&format!("{revision}:{rel}"), limit, |args, cap| {
+    read_revision(revision, rel, limit, |args, cap| {
         bounded(root, &strings(args), cap, Some(cancel))
     })
 }
 
 pub(super) fn object_size(
-    object: &str,
+    revision: &str,
+    rel: &str,
     read: impl Fn(&[&str], usize) -> AppResult<Vec<u8>>,
 ) -> AppResult<Option<usize>> {
-    let size = match read(&["cat-file", "-s", object], 1024) {
-        Ok(bytes) => String::from_utf8_lossy(&bytes)
-            .trim()
-            .parse::<usize>()
-            .map_err(|_| AppError::c("git.readFailed"))?,
+    // A directory or submodule on this side is a missing file, even when
+    // cat-file -s would report the size of an existing non-blob object.
+    let bytes = if revision.is_empty() {
+        read(&["cat-file", "-s", &format!(":{rel}")], 1024)?
+    } else {
+        let entry = read(
+            &["--literal-pathspecs", "ls-tree", "-lz", revision, "--", rel],
+            rel.len() + 256,
+        )?;
+        if entry.is_empty() {
+            return Ok(None);
+        }
+        let metadata = entry.split(|b| *b == b'\t').next().unwrap_or_default();
+        let size = metadata.rsplit(|b| *b == b' ').next().unwrap_or_default();
+        if size == b"-" {
+            return Ok(None);
+        }
+        size.to_vec()
+    };
+    String::from_utf8_lossy(&bytes)
+        .trim()
+        .parse()
+        .map(Some)
+        .map_err(|_| AppError::c("git.readFailed"))
+}
+
+pub(super) fn read_revision(
+    revision: &str,
+    rel: &str,
+    limit: usize,
+    read: impl Fn(&[&str], usize) -> AppResult<Vec<u8>>,
+) -> AppResult<Option<Vec<u8>>> {
+    let size = match object_size(revision, rel, &read) {
+        Ok(Some(size)) => size,
+        Ok(None) => return Ok(None),
         Err(error)
             if error
                 .params
@@ -184,21 +215,14 @@ pub(super) fn object_size(
         }
         Err(error) => return Err(error),
     };
-    Ok(Some(size))
-}
-
-pub(super) fn read_revision(
-    object: &str,
-    limit: usize,
-    read: impl Fn(&[&str], usize) -> AppResult<Vec<u8>>,
-) -> AppResult<Option<Vec<u8>>> {
-    let Some(size) = object_size(object, &read)? else {
-        return Ok(None);
-    };
     if size > limit {
         return Ok(Some(vec![0; limit + 1]));
     }
-    read(&["cat-file", "blob", object], limit + 1).map(Some)
+    read(
+        &["cat-file", "blob", &format!("{revision}:./{rel}")],
+        limit + 1,
+    )
+    .map(Some)
 }
 
 pub(super) fn worktree_image(
@@ -213,8 +237,16 @@ pub(super) fn worktree_image(
                 .read_to_end(&mut bytes)?;
             Ok(Some(bytes))
         }
+        Ok(metadata) if metadata.is_dir() => Ok(None),
         Ok(_) => Err(AppError::c("git.invalidQuery")),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            Ok(None)
+        }
         Err(error) => Err(AppError::io(absolute, error)),
     }
 }
@@ -257,7 +289,7 @@ pub fn git_image_comparison(
     let kind = image_kind(&rel, limit)?;
     let path = state.authorize_window(window.label(), &root)?;
     let absolute = crate::state::resolve_in_root(&path, &rel)?;
-    crate::state::assert_inside(&path, &absolute)?;
+    crate::state::assert_preview_inside(&path, &absolute)?;
     let guard = read_job(&state, &window, &root, &request_id)?;
     let (before, after) = if let Some(sha) = sha {
         valid_sha(&sha)?;

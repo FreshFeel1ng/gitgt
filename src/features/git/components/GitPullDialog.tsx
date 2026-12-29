@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, errorCode, type GitRepositoryRefs, type GitPreferences } from '../lib/ipc'
 import { branchOnRemote, branchesOnRemote } from '../lib/remoteBranches'
 import { useT } from '../i18n'
@@ -75,12 +75,12 @@ export function GitPullDialog({ root, onClose }: { root: string; onClose: () => 
       request.current = ''
     }
   }, [load])
-  const branches = branchesOnRemote(data, remote)
+  const branches = useMemo(() => branchesOnRemote(data, remote), [data, remote])
   const upstream =
     data?.refs.find((ref) => ref.kind === 'local' && ref.name === local)?.upstream ?? ''
   const selected =
     [branch, local, branchOnRemote(upstream, remote)].find((name) => branches.has(name)) ??
-    branches.values().next().value ??
+    branches.keys().next().value ??
     ''
   const url = data?.remotes.find((r) => r.name === remote)?.url ?? ''
   const dismiss = useDialogDismiss(onClose, busy, dialog)
@@ -154,7 +154,7 @@ export function GitPullDialog({ root, onClose }: { root: string; onClose: () => 
               value={selected}
               disabled={busy || loading}
               onPick={setBranch}
-              options={Array.from(branches, (id) => ({ id, label: id }))}
+              options={Array.from(branches.keys(), (id) => ({ id, label: id }))}
             />
             <button
               className={settingsButton}

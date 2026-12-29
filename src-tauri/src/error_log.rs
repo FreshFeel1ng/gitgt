@@ -6,7 +6,7 @@
 //! access stays inside the app-owned log directory; no frontend path is ever trusted.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -36,63 +36,62 @@ fn log_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(dir.join(LOG_FILE))
 }
 
-fn clamp(value: &str, limit: usize) -> &str {
-    if value.len() <= limit {
-        return value;
-    }
-    let mut end = limit;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    &value[..end]
-}
-
 fn format_entry(entry: &ErrorEntry) -> String {
-    let time = clamp(&entry.time, 128);
-    let kind = clamp(&entry.kind, 128);
-    let reason = clamp(&entry.reason, MAX_ENTRY_BYTES);
-    let content = clamp(&entry.content, MAX_ENTRY_BYTES);
-    let reason = reason.replace('\n', " ").replace('\r', " ");
+    let time = crate::text::prefix(&entry.time, 128);
+    let kind = crate::text::prefix(&entry.kind, 128);
+    let reason = crate::text::prefix(&entry.reason, MAX_ENTRY_BYTES);
+    let content = crate::text::prefix(&entry.content, MAX_ENTRY_BYTES);
+    let reason = reason.replace(['\n', '\r'], " ");
     format!("[{time}] [{kind}]\nReason: {reason}\nDetails:\n{content}\n")
 }
 
-/// Ensure the log file exists (empty on first launch), creating the log directory as needed.
-fn ensure_file(path: &Path) -> Result<(), String> {
+fn open_log(path: &Path) -> io::Result<fs::File> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parent)?;
     }
-    let file = OpenOptions::new()
+    OpenOptions::new()
         .create(true)
-        .append(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
         .open(path)
-        .map_err(|e| e.to_string())?;
-    drop(file);
-    Ok(())
 }
 
 fn append_entry(path: &Path, entry: &ErrorEntry) -> Result<(), String> {
     let _guard = WRITE_LOCK.lock().map_err(|error| error.to_string())?;
-    ensure_file(path)?;
-    let record = format_entry(entry);
-    let mut text = fs::read_to_string(path).map_err(|error| error.to_string())?;
-    if !text.is_empty() {
-        text.push_str(ENTRY_GAP);
-    }
-    text.push_str(&record);
-    while text.len() as u64 > MAX_LOG_BYTES && !text.is_empty() {
-        // Drop the oldest record rather than truncate mid-line or lose the newest error.
-        match text.find(ENTRY_GAP) {
-            Some(index) => text = text[index + ENTRY_GAP.len()..].to_string(),
-            None => break,
+    write_record(path, &format_entry(entry)).map_err(|error| error.to_string())
+}
+
+fn write_record(path: &Path, record: &str) -> io::Result<()> {
+    let mut file = open_log(path)?;
+    let length = file.seek(SeekFrom::End(0))?;
+    let available = MAX_LOG_BYTES - record.len() as u64;
+    let rotate = length > available - ENTRY_GAP.len() as u64;
+    if rotate {
+        // Read only the tail that can still fit. A byte offset may land inside UTF-8 or a stack.
+        file.seek(SeekFrom::Start(length.saturating_sub(available)))?;
+        let mut tail = Vec::with_capacity(available as usize);
+        Read::by_ref(&mut file)
+            .take(available)
+            .read_to_end(&mut tail)?;
+        let boundary = b"\n\n\n[";
+        let start = tail
+            .windows(boundary.len())
+            .position(|bytes| bytes == boundary);
+        file.rewind()?;
+        if let Some(start) = start {
+            file.write_all(&tail[start + ENTRY_GAP.len()..])?;
+            file.write_all(ENTRY_GAP.as_bytes())?;
         }
+    } else if length > 0 {
+        file.write_all(ENTRY_GAP.as_bytes())?;
     }
-    let mut file = OpenOptions::new()
-        .write(true)
-        .truncate(true)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    file.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
-    file.flush().map_err(|e| e.to_string())
+    file.write_all(record.as_bytes())?;
+    if rotate {
+        let end = file.stream_position()?;
+        file.set_len(end)?;
+    }
+    file.flush()
 }
 
 fn parse_entry(value: &Value) -> ErrorEntry {
@@ -115,7 +114,7 @@ fn parse_entry(value: &Value) -> ErrorEntry {
 pub fn initialize_error_log(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let path = log_path(app)?;
     let _guard = WRITE_LOCK.lock().map_err(|error| error.to_string())?;
-    ensure_file(&path)?;
+    open_log(&path).map_err(|error| error.to_string())?;
     Ok(path)
 }
 
@@ -233,7 +232,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join(LOG_FILE);
         let _ = fs::remove_file(&path);
-        ensure_file(&path).unwrap();
+        open_log(&path).unwrap();
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
 
         let huge = ErrorEntry {
@@ -245,6 +244,28 @@ mod tests {
         append_entry(&path, &huge).unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert!(text.len() <= MAX_ENTRY_BYTES * 2 + 256);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotation_keeps_complete_recent_entries_after_a_large_multibyte_record() {
+        let dir = std::env::temp_dir().join(format!("gitgt-error-rotate-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(LOG_FILE);
+        let entry = ErrorEntry {
+            time: "t".into(),
+            kind: "error".into(),
+            reason: "最近".into(),
+            content: "堆栈".into(),
+        };
+        let previous = format_entry(&entry);
+        let old = "旧".repeat(MAX_LOG_BYTES as usize);
+        fs::write(&path, format!("{old}{ENTRY_GAP}{previous}")).unwrap();
+        append_entry(&path, &entry).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("{previous}{ENTRY_GAP}{previous}")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

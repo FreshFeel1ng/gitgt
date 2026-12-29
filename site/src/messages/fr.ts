@@ -2,7 +2,7 @@ import type { Key } from '../i18n'
 export const catalog: Record<Key, string> = {
   '本地 AI Agent': 'AI Agent local',
   本地AI说明:
-    'Un chat par arbre, un modèle par tâche. L’assistant facultatif demande confirmation avant chaque écriture. Tab accepte le brouillon basé en priorité sur l’index. Évaluez les risques et comparez les branches. Le chat et les effets de bordure respectent la réduction des animations. Par défaut, Actualiser ou un double-clic sur MeiMei lance Fetch sur tous les dépôts distants. Désactivez cette option dans les réglages Git.',
+    'Connectez Antigravity CLI. Modèles et choix par défaut de Codex selon la CLI et le compte. Modèle par tâche, chat par arbre (3 jours par défaut). L’assistant facultatif confirme les écritures. Tab accepte le brouillon privilégiant l’index. Évaluez les risques, comparez les branches. Chat et bordure respectent la réduction des animations. Par défaut, Actualiser ou un double-clic sur MeiMei lance Fetch sur tous les dépôts distants. Désactivable dans Git.',
   轻量设计: 'Léger dès la conception',
   轻量设计说明:
     'WebView et Git du système, vues à la demande, ajustements par image, listes virtuelles et lectures bornées et annulables. Les projets inactifs libèrent leurs données et terminent les écritures. Les images évitent le diff texte.',
@@ -11,7 +11,7 @@ export const catalog: Record<Key, string> = {
     'Anticipez les conflits de fusion. Vérifiez le nombre restant par fichier, passez de l’un à l’autre et gardez la version actuelle, entrante ou les deux. Les nouveaux commits exécutent les hooks par défaut, avec nouvel essai possible. La réécriture les ignore une fois.',
   个性外观: 'À votre façon',
   个性外观说明:
-    '21 palettes locales, thèmes clairs/sombres et interface soignée avec commandes alignées et navigation fluide. Polices distinctes et huit langues.',
+    '21 palettes locales, thèmes clairs et sombres, polices distinctes pour l’interface et les diffs, huit langues.',
   软件用途: 'À quoi sert GitGT ?',
   软件用途说明:
     'Comparez commits, branches, tags et arbre de travail en lecture seule. Publiez les branches sous leur nouveau nom.',
@@ -95,7 +95,7 @@ export const catalog: Record<Key, string> = {
     'Deux rangées d’onglets pour réorganiser, changer de groupe ou ouvrir une fenêtre séparée.',
   暂存与历史: 'Modifications et historique',
   暂存历史说明:
-    'Survolez ↑↓ dans la barre latérale pour voir les commits locaux ou en amont. Recherchez les changements par texte ou regex avec Entrée ou le bouton Rechercher. Indexez blocs ou lignes en vue unifiée ou côte à côte. Blame signale les modifications. Suivez les renommages, copiez les détails des commits et verrouillez les filtres. Voies stables, parents alignés et trois densités.',
+    'Survolez ↑↓ pour voir les commits locaux ou en amont. Cherchez les changements par texte ou regex avec Entrée ou Rechercher. Double-cliquez pour situer le commit. Indexez blocs ou lignes en vue unifiée ou parallèle. Les actions groupées suivent le filtre de la section. Blame signale les modifications. Suivez les renommages entre pages, copiez les détails et fixez les filtres. Voies stables et trois densités.',
   并行工作区: 'Worktrees parallèles',
   并行工作区说明:
     'Conserver les arbres de travail parallèles. Git-flow et Git LFS installé séparément se chargent à la demande.',

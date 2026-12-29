@@ -71,6 +71,13 @@ it('shows a green message after an Action completes successfully', async () => {
   expect(toast).toHaveBeenCalledWith(expect.stringContaining(action.name), 'success')
 })
 
+it('releases the action lock when the result was disposed before startup returned', async () => {
+  useTaskStore.setState({ executions: {} })
+  expect(await runGitAction('/repo', action, vi.fn())).toBe(false)
+  expect(useGit.getState().actionExecution).toBeNull()
+  expect(useUi.getState().gitFailure).toBeNull()
+})
+
 it('shows a red message for a failed Action even when output is enabled', async () => {
   useTaskStore.setState({ executions: { execution: execution('failed') } })
   const toast = vi.spyOn(useUi.getState(), 'toast')

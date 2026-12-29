@@ -349,6 +349,19 @@ it('keeps multiline quotes in the composer, supports expansion and removal and p
     expect(document.querySelector('.ai-bubble')?.textContent).toContain('高风险：缺少回滚步骤')
     const click = async (selector: string) =>
       act(async () => document.querySelector<HTMLButtonElement>(selector)!.click())
+    const searchToggle = `[aria-label="${aiLabel(useSettings.getState().locale, '搜索会话')}"]`
+    await click(searchToggle)
+    const search = document.querySelector<HTMLInputElement>('.ai-chat-search')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+        search,
+        'No matches',
+      )
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(document.querySelectorAll('.ai-message')).toHaveLength(0)
+    await click(searchToggle)
+    expect(document.querySelectorAll('.ai-message')).toHaveLength(2)
     await click('.ai-message.ai-assistant .ai-row button:nth-child(2)')
     const quote = document.querySelector<HTMLElement>('.ai-composer .ai-reply-text')!
     expect(quote.textContent).toBe('> 第一行\n> 第二行\n> ' + '星'.repeat(391) + '🌟')
@@ -539,3 +552,62 @@ it('retries feature requests with their original scope and configured route even
     vi.unstubAllGlobals()
   }
 })
+
+it.each(['codex', 'antigravity', ''])(
+  'waits for history before the first manual turn (project choice %s)',
+  async (agent) => {
+    const explicit = Boolean(agent)
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    const previous = useSettings.getState().ai
+    const root = '/restore-' + agent
+    const route = { agent, model: 'project', effort: 'medium', provider: '' }
+    const global = { ...route, agent: 'codex', model: 'global' }
+    useSettings.setState({ ai: normalizeAi({ enabled: true, aoraEnabled: false, ...global }) })
+    let restore!: () => void
+    vi.spyOn(aiApi, 'history').mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          restore = () => resolve({ usage: [], messages: [], selection: explicit ? route : null })
+        }),
+    )
+    vi.spyOn(aiApi, 'detect').mockResolvedValue([])
+    vi.spyOn(aiApi, 'models').mockResolvedValue([])
+    vi.spyOn(aiApi, 'context').mockResolvedValue({
+      fingerprint: 'ctx',
+      estimatedTokens: 1,
+      large: false,
+      truncated: false,
+    })
+    const run = vi
+      .spyOn(aiApi, 'run')
+      .mockResolvedValue({ text: 'ok', recovered: false, history: { usage: [], messages: [] } })
+    const container = document.body.appendChild(document.createElement('div'))
+    const renderer = createRoot(container)
+    try {
+      await act(async () => renderer.render(<AiHost root={root} name="demo" />))
+      await act(async () => openAi(root))
+      await act(async () => {
+        const input = document.querySelector('textarea')!
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+          input,
+          'test',
+        )
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => document.querySelector<HTMLButtonElement>('.ai-send')!.click())
+      expect(run).not.toHaveBeenCalled()
+      await act(async () => restore())
+      expect(run).toHaveBeenCalledTimes(1)
+      expect(run.mock.calls[0][0]).toMatchObject({
+        route: explicit ? route : global,
+        inheritChat: !explicit,
+      })
+    } finally {
+      await act(async () => renderer.unmount())
+      container.remove()
+      useSettings.setState({ ai: previous })
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+    }
+  },
+)

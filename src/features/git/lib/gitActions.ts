@@ -26,7 +26,8 @@ export function gitActionMenuTone(
 
 function waitForTask(id: string): Promise<TaskExecution> {
   const current = useTaskStore.getState().executions[id]
-  if (current && current.reaped !== false && !['starting', 'running'].includes(current.status))
+  if (!current) return Promise.reject({ code: 'git.readCancelled', params: {} })
+  if (current.reaped !== false && !['starting', 'running'].includes(current.status))
     return Promise.resolve(current)
   return new Promise((resolve, reject) => {
     const stop = useTaskStore.subscribe((state) => {

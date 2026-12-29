@@ -41,7 +41,7 @@ import {
   type GitCleanupKind,
 } from './lib/ipc'
 import { useWorkspace } from './store/workspace'
-import { useGit, branchMutation, checkoutBranch } from './store/git'
+import { useGit, branchMutation, checkoutBranch, projectPreferencesPending } from './store/git'
 import { useTaskStore } from './store/tasks'
 import { useUi } from './store/ui'
 import { useT, useLocale } from './i18n'
@@ -110,6 +110,7 @@ async function fetchRepositoryIfDue(root: string) {
     preferences = git.projectPreferences[root] ?? git.preferences
   if (
     !preferences.backgroundFetch ||
+    projectPreferencesPending(root) ||
     git.busy ||
     !isWindowForeground() ||
     Date.now() - (recentFetch.get(root) ?? 0) <= 15 * 60 * 1000
@@ -634,26 +635,26 @@ export function GitWorkspace({
       pendingStashes = false,
       initialVisibility = true
     const git = useGit.getState()
+    const fetchIfDue = () => {
+      if (alive && activeWindow) void fetchRepositoryIfDue(root)
+    }
     void Promise.all([
       git.refresh(root, true),
       git.loadBranches(root, true),
       git.loadIdentity(root),
       git.loadPreferences(),
       git.loadProjectPreferences(root),
-    ]).then(() => {
-      if (alive && activeWindow) fetchIfDue()
-    })
+    ]).then(fetchIfDue)
     const refresh = () => {
       void git.refresh(root, true)
       void git.loadBranches(root, true)
-      void git.loadIdentity(root, true)
     }
-    const config = () => {
-      void git.loadPreferences(true)
-      void git.loadProjectPreferences(root, true)
-      void git.loadIdentity(root, true)
-    }
-    const fetchIfDue = () => void fetchRepositoryIfDue(root)
+    const config = () =>
+      Promise.all([
+        git.loadPreferences(true),
+        git.loadProjectPreferences(root, true),
+        git.loadIdentity(root, true),
+      ])
     const refreshWhenActive = (stashes = false) => {
       if (!activeWindow) {
         pendingRefresh = true
@@ -662,6 +663,7 @@ export function GitWorkspace({
       }
       if (stashes) setStashRevision((value) => value + 1)
       refresh()
+      void git.loadIdentity(root, true)
     }
     const historyEvent = () => navigate('history'),
       filesEvent = () => {
@@ -681,7 +683,7 @@ export function GitWorkspace({
       })
       .catch(() => {})
     void listen('git:config-changed', () => {
-      if (alive && activeWindow) config()
+      if (alive && activeWindow) void config()
     })
       .then((stop) => {
         if (alive) stops.push(stop)
@@ -695,14 +697,13 @@ export function GitWorkspace({
         return
       }
       if (!active || !alive) return
-      config()
+      void config().then(fetchIfDue)
       if (pendingRefresh) {
         if (pendingStashes) setStashRevision((value) => value + 1)
         pendingRefresh = false
         pendingStashes = false
         refresh()
       }
-      fetchIfDue()
     })
     window.addEventListener('git:open-history', historyEvent)
     window.addEventListener('gitgt:repository-changed', filesEvent)

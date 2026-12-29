@@ -22,6 +22,8 @@ test('removes generated acceptance outputs while preserving caches, sources and 
       'src-tauri/target/release/deps',
       'src-tauri/target/development/release/incremental',
       'src-tauri/target/development/release/build/nested/bundle',
+      'src-tauri/target/other-project/release/bundle',
+      'src-tauri/target/development/other-project/debug/bundle',
       'site/public',
       'artifacts',
       'src',
@@ -30,7 +32,7 @@ test('removes generated acceptance outputs while preserving caches, sources and 
       mkdirSync(join(root, path), { recursive: true })
       writeFileSync(join(root, path, 'file'), 'data')
     }
-    const link = join(root, 'src-tauri/target/linked')
+    const link = join(root, 'src-tauri/target/aarch64-apple-darwin')
     const external = join(root, 'outside/release/bundle')
     mkdirSync(external, { recursive: true })
     symlinkSync(join(root, 'outside'), link, 'junction')

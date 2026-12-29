@@ -1,7 +1,7 @@
 export const catalog = {
   '本地 AI Agent': 'Local AI Agent',
   本地AI说明:
-    'Chat per worktree and pick models by task. The optional AI assistant asks before each write. Tab accepts drafts based on staged changes first. Review risks, compare branches and resolve conflicts. Chat and border effects respect reduced motion. By default, clicking Refresh or double-clicking MeiMei fetches from all remotes. Turn this off in Git Configuration.',
+    'Connect Antigravity CLI. Codex models and defaults depend on your CLI and account. Choose models per task. Worktree chats last 3 days by default. The optional assistant confirms writes. Tab accepts drafts prioritizing staged changes. Review risks, compare branches and resolve conflicts. Chat and borders respect reduced motion. Refresh or double-click MeiMei to fetch all remotes by default. Disable in Git settings.',
   轻量设计: 'Lightweight by design',
   轻量设计说明:
     'System WebView and Git, on-demand views, frame-batched resizing, virtual lists and bounded, cancellable reads. Idle projects release data while writes finish. Images skip text diffs.',
@@ -10,7 +10,7 @@ export const catalog = {
     'Preview likely merge conflicts. See counts per file, jump across files and keep current, incoming or both. Rewrites skip hooks once. New commits run them by default. Retry blocked commits.',
   个性外观: 'Make it yours',
   个性外观说明:
-    '21 local palettes, light/dark themes and a refined UI with aligned controls and smooth navigation. Separate interface/diff fonts and eight languages.',
+    'Choose from 21 local palettes, light and dark themes, separate UI and diff fonts and eight languages.',
   软件用途: 'What is GitGT for?',
   软件用途说明:
     'Compare commits, branches, tags and the working tree in a read-only view. Push renamed branches under their new names.',
@@ -94,7 +94,7 @@ export const catalog = {
     'Two rows of tabs keep projects organized. Reorder, move between groups or open a separate window.',
   暂存与历史: 'Changes and history',
   暂存历史说明:
-    'Hover over sidebar ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or the Search button. Stage hunks or lines in unified or split diffs. Blame highlights changes. Follow renames, copy commit details and lock filters. Three graph densities keep parent links aligned in stable lanes.',
+    'Hover over ↑↓ for local or upstream commits. Search code changes by text or regex with Enter or Search. Double-click a result to locate it. Stage hunks or lines in unified or split diffs. Bulk actions respect section filters. Blame highlights changes. Follow renames across pages, copy commit details and lock filters. Graph lanes align parents at three densities.',
   并行工作区: 'Parallel worktrees',
   并行工作区说明:
     'Keep parallel worktrees and reopen closed tabs. Optional Git-flow and installed Git LFS tools load only when opened.',

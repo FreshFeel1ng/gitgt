@@ -35,6 +35,7 @@ struct CachedContext {
 #[derive(Default)]
 struct Registry {
     active: HashMap<String, Job>,
+    waiting: HashMap<(String, String), Option<String>>,
     contexts: HashMap<(String, String), CachedContext>,
     cancelled: HashMap<(String, String), Instant>,
 }
@@ -99,7 +100,16 @@ impl ActiveJob {
             {
                 return Err(AppError::c("ai.capacity"));
             }
+            // A tab or window can close while the previous Agent is shutting down.
+            // Register under the same lock as the handoff so cancellation cannot miss it.
+            if jobs.waiting.len() >= CANCEL_LIMIT || jobs.waiting.contains_key(&key) {
+                return Err(AppError::c("ai.busy"));
+            }
+            jobs.waiting.insert(key.clone(), Some(root.clone()));
             FINISHED.wait_until(&mut jobs, deadline);
+            if jobs.waiting.remove(&key).flatten().is_none() {
+                return Err(AppError::new("Agent request cancelled."));
+            }
         }
         let cancel = Arc::new(AtomicBool::new(false));
         jobs.active.insert(
@@ -244,6 +254,14 @@ fn cancel_matching(owner: Option<&str>, root: Option<&str>) {
     }
     jobs.contexts
         .retain(|_, entry| !matches(&entry.owner, &entry.root));
+    for ((window, _), project) in &mut jobs.waiting {
+        if project.as_deref().is_some_and(|root| matches(window, root)) {
+            *project = None;
+        }
+    }
+    if !jobs.waiting.is_empty() {
+        FINISHED.notify_all();
+    }
 }
 
 #[cfg(test)]
@@ -331,6 +349,36 @@ mod tests {
         let _write = a.lock();
         assert!(b.try_lock().is_none());
         assert!(c.try_lock().is_some());
+    }
+
+    #[test]
+    fn closing_a_project_or_disabling_ai_cancels_waiting_turns_before_launch() {
+        let _guard = TEST_JOBS.lock();
+        for close in ["project", "window", "disable"] {
+            let project = uuid::Uuid::new_v4().to_string();
+            let draft = ActiveJob::new(project.clone(), "one", "draft".into(), true).unwrap();
+            let next = project.clone();
+            let waiting = std::thread::spawn(move || {
+                ActiveJob::new(next, "two", "chat".into(), false).is_ok()
+            });
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !draft.cancel.load(Ordering::Acquire) {
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            cancel_root("two", "unrelated");
+            cancel_owner(Some("one"));
+            assert_eq!(JOBS.lock().waiting.len(), 1);
+            match close {
+                "project" => cancel_root("two", &project),
+                "window" => cancel_owner(Some("two")),
+                _ => cancel_owner(None),
+            }
+            drop(draft);
+            assert!(!waiting.join().unwrap());
+            assert!(JOBS.lock().waiting.is_empty());
+            assert!(ActiveJob::new(project, "two", "fresh".into(), false).is_ok());
+        }
     }
 
     #[test]

@@ -333,6 +333,7 @@ export type GitRepositoryRefs = {
   refs: GitRepositoryRef[]
   remotes: GitRemote[]
   defaultPushRemote?: string
+  defaultFetchRemote?: string
   tagSnapshot: string
 }
 export type GitPushSelection = {

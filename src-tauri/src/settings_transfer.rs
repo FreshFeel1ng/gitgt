@@ -61,12 +61,7 @@ pub async fn export_settings_file(
         return Err("Settings file is too large or invalid".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        let file_name = format!(
-            "{}-settings.json",
-            crate::config()["identifier"]
-                .as_str()
-                .ok_or("Missing product identifier")?
-        );
+        let file_name = format!("{}-settings.json", app.config().identifier);
         let selected = app
             .dialog()
             .file()

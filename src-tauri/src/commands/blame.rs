@@ -116,7 +116,7 @@ pub fn parse_blame_porcelain(text: &str, rel: &str) -> (u32, Vec<BlameRange>) {
         let mut previous_path: Option<String> = None;
 
         // Metadata runs until the tab-prefixed content line of this blame block.
-        while let Some(meta) = lines.next() {
+        for meta in lines.by_ref() {
             if meta.starts_with('\t') || meta.is_empty() {
                 break;
             }
@@ -316,7 +316,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn sha(ch: char) -> String {
-        std::iter::repeat(ch).take(40).collect()
+        std::iter::repeat_n(ch, 40).collect()
     }
 
     fn block(sha: &str, orig: u32, final_line: u32, extra: &str, content: &str) -> String {

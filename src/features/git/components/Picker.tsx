@@ -13,7 +13,9 @@ type PickerOption = {
 export type PickerProps = {
   label: string
   value: string
-  options: PickerOption[]
+  /** Large lists can supply their visible value separately and build options only on open. */
+  options: PickerOption[] | (() => PickerOption[])
+  valueLabel?: string
   onPick: (id: string) => void
   disabled?: boolean
   hideLabel?: boolean
@@ -76,7 +78,8 @@ export function usePickerMenu(searchable: boolean, minWidth: number, maxWidth = 
 export function Picker({
   label,
   value,
-  options,
+  options: source,
+  valueLabel,
   onPick,
   disabled,
   hideLabel,
@@ -93,8 +96,9 @@ export function Picker({
   menuLayer,
 }: PickerProps) {
   const { menu, setMenu, toggle, close } = usePickerMenu(searchable, minMenuWidth, maxMenuWidth)
+  const options = typeof source === 'function' ? (menu ? source() : []) : source
   const current = options.find((option) => option.id === value)
-  const currentLabel = current?.label ?? value
+  const currentLabel = valueLabel ?? current?.label ?? value
   const items = (): MenuItem[] => {
     const menuOptions =
       selectedFirst && current

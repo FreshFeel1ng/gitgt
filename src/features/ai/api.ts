@@ -1,8 +1,8 @@
-import { detectedAgents } from './availability'
+import { invalidateModels, knownUnavailable } from './availability'
 import { Channel, invoke } from '@tauri-apps/api/core'
 import { translate } from '../../i18n'
 import { normalizeLocale } from '../../shared/locale'
-import type { AiRoute, AiTaskKind } from './preferences'
+import { supportsAiProvider, type AiRoute, type AiTaskKind } from './preferences'
 
 export type AgentInfo = {
   id: string
@@ -17,6 +17,7 @@ export type AgentModel = {
   efforts: string[]
   contextWindow?: number
   configured?: boolean
+  isDefault?: boolean
 }
 export type AiScope = {
   kind:
@@ -71,6 +72,7 @@ export type AiHistory = {
   messages: AiMessage[]
   context?: ContextUsage | null
   selection?: AiRoute | null
+  contextRoute?: AiRoute | null
   usage: { day: number; usage: Usage; tasks: number; unknownTasks?: number }[]
 }
 export type AiRequest = {
@@ -121,18 +123,20 @@ export const aiApi = {
     replacements: { id: string; content: string }[],
   ) => invoke<void>('git_apply_ai_conflict', { root, rel, fingerprint, replacements }),
   run: (request: AiRequest, onText: (text: string, reset?: boolean) => void = () => {}) => {
-    const agents = detectedAgents()
     if (
-      request.task &&
-      agents.length &&
-      !agents.some((item) => item.id === request.route.agent && item.installed && item.supported)
+      ((request.route.provider || request.providerConfig) &&
+        !supportsAiProvider(request.route.agent)) ||
+      (request.task && knownUnavailable(request.route.agent))
     ) {
-      void aiApi.cancel(request.id).catch(() => {})
+      if (request.root) void aiApi.cancel(request.id).catch(() => {})
       return Promise.reject({ code: 'ai.taskUnavailable' })
     }
     const events = new Channel<{ text: string; reset?: boolean }>()
     events.onmessage = (event) => onText(event.text, event.reset)
-    return invoke<AiReply>('ai_run', { request, events })
+    return invoke<AiReply>('ai_run', { request, events }).catch((error) => {
+      if (!request.route.provider && error?.code === 'ai.modelUnavailable') invalidateModels()
+      throw error
+    })
   },
 }
 
@@ -143,6 +147,7 @@ const diagnostics = {
   'ai.capacity': 'AI 任务已达并发上限',
   'ai.credentialsMissing': 'Agent 缺少凭据',
   'ai.credentialsRejected': 'Agent 认证失败',
+  'ai.modelUnavailable': '模型不可用',
   'ai.sensitiveDiagnostic': 'Agent 敏感错误',
 } as const
 

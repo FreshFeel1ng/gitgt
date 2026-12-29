@@ -7,6 +7,7 @@ import { h, row, repositoryLink } from '../../views/controls'
 import { errorMessage, type AgentInfo, type AgentModel } from './api'
 import { bindProviderSettings, renderProviderSettings } from './provider-settings'
 import { prepareConnectionTest, runConnectionTest, setAiResult } from './connection-test'
+import { modelRevision } from './availability'
 import {
   AI_PRESETS,
   AI_CONTEXT_DAYS,
@@ -49,10 +50,11 @@ function agentList(agents: AgentInfo[], t: (key: Key) => string) {
     const logo = monochromeAgent(agent.id)
       ? `<span class="ai-agent-logo ai-agent-logo-mask" style="--agent-logo:${h(`url("${image}")`)}" aria-hidden="true"></span>`
       : `<img class="ai-agent-logo" src="${h(image)}" alt="">`
-    return `<div class="ai-agent-line"><span>${logo}<span>${h(agent.name)} <small>${h(agent.version)}</small></span></span><span>${h(t(agent.installed ? '已安装' : '未安装'))}</span></div>`
+    const status = !agent.installed ? '未安装' : agent.supported ? '已安装' : '需要更新'
+    return `<div class="ai-agent-line"><span>${logo}<span>${h(agent.name)} <small>${h(agent.version)}</small></span></span><span>${h(t(status))}</span></div>`
   }
   return agents
-    .filter((agent) => agent.supported)
+    .filter((agent) => agent.supported || agent.installed)
     .map(line)
     .join('')
 }
@@ -170,24 +172,39 @@ export function bindAiSettings(
   })
   const testRoute = aiRoute(settings)
   prepareConnectionTest(testButton, testRoute, false, t, 'default')
-  let catalog: AgentModel[] = []
-  let detecting = false
-  const redetectButton = panel.querySelector<HTMLButtonElement>('[data-ai-redetect]')
+  let scan = 0
+  const redetectButton = panel.querySelector<HTMLButtonElement>('[data-ai-redetect]')!
   const setDetecting = (value: boolean) => {
-    detecting = value
-    if (!redetectButton) return
     redetectButton.disabled = value
     redetectButton.setAttribute('aria-busy', String(value))
     redetectButton.textContent = value ? `${t('检测中')}…` : t('重新检测')
   }
-  const setOptions = () => {
-    if (!panel.isConnected) return
+  const setOptions = (catalog: AgentModel[] = []) => {
     fillModels(settings, catalog, modelSelect, effortSelect, preferences.locale)
   }
   const updateTasks = bindTaskModels(panel, preferences, save, fillModels)
+  const showAgents = (result: AgentInfo[]) => {
+    const options = result
+      .filter((agent) => agent.installed && agent.supported)
+      .map((agent) => new Option(agent.name, agent.id, false, settings.agent === agent.id))
+    agentSelect.replaceChildren(new Option(t('选择 Agent'), ''), ...options)
+    agentSelect.disabled = !options.length
+    const available = options.some((option) => option.value === settings.agent)
+    modelSelect.disabled = !available
+    effortSelect.disabled = !available
+    updateTasks(result)
+    setProviderAgents(new Set(options.map((option) => option.value)))
+    if (available) playAiActivation()
+    prepareConnectionTest(testButton, testRoute, available, t, 'default')
+    panel.querySelector('[data-ai-agent-list]')!.innerHTML = agentList(result, t)
+    return available
+  }
   const renderAgents = async (force = false) => {
-    if (detecting) return
+    if (redetectButton.disabled) return
+    const current = ++scan
     setDetecting(true)
+    setOptions()
+    let result: AgentInfo[]
     try {
       if (pendingAiEnable) {
         await pendingAiEnable
@@ -195,31 +212,25 @@ export function bindAiSettings(
         pendingAiEnable = undefined
         force = true
       }
-      const result = await discoverAgents(force)
-      if (!panel.isConnected) return
-      const options = result
-        .filter((agent) => agent.installed && agent.supported)
-        .map((agent) => new Option(agent.name, agent.id, false, settings.agent === agent.id))
-      agentSelect.replaceChildren(new Option(t('选择 Agent'), ''), ...options)
-      agentSelect.disabled = !options.length
-      const available = options.some((option) => option.value === settings.agent)
-      modelSelect.disabled = !available
-      effortSelect.disabled = !available
-      updateTasks(result)
-      setProviderAgents(new Set(options.map((option) => option.value)))
-      if (available) playAiActivation()
-      prepareConnectionTest(testButton, testRoute, available, t, 'default')
-      panel.querySelector('[data-ai-agent-list]')!.innerHTML = agentList(result, t)
-      if (available) catalog = await discoverModels(settings)
-      setOptions()
+      result = await discoverAgents(force)
     } catch (error) {
+      if (!panel.isConnected) return
+      showAgents([])
       report(error)
+      return
     } finally {
       setDetecting(false)
     }
+    // A slow model catalog must not block a fresh scan or overwrite its results.
+    if (!panel.isConnected || !showAgents(result)) return
+    try {
+      const catalog = await discoverModels(settings)
+      if (panel.isConnected && current === scan) setOptions(catalog)
+    } catch (error) {
+      if (panel.isConnected && current === scan) report(error)
+    }
   }
   void renderAgents()
-  setOptions()
   agentSelect.addEventListener(
     'change',
     () => void save({ agent: agentSelect.value, model: '', provider: '', effort: '' }),
@@ -235,7 +246,7 @@ export function bindAiSettings(
       const days = Number((event.currentTarget as HTMLSelectElement).value)
       if (AI_CONTEXT_DAYS.includes(days)) void save({ contextDays: days })
     })
-  redetectButton?.addEventListener('click', () => void renderAgents(true))
+  redetectButton.addEventListener('click', () => void renderAgents(true))
   panel
     .querySelectorAll<HTMLButtonElement>('[data-ai-color]')
     .forEach((button) =>
@@ -273,7 +284,11 @@ export function bindAiSettings(
           void save({ prompts: { ...settings.prompts, [input.dataset.aiPrompt!]: input.value } }),
       ),
     )
-  testButton.addEventListener('click', () => void runConnectionTest(testButton, testRoute))
+  testButton.addEventListener('click', async () => {
+    const before = modelRevision()
+    await runConnectionTest(testButton, testRoute)
+    if (before !== modelRevision() && panel.isConnected) void renderAgents()
+  })
 }
 
 function fillModels(
@@ -284,22 +299,7 @@ function fillModels(
   locale: Preferences['locale'],
 ) {
   const t = (key: Key) => translate(locale, key)
-  const groups = modelOptions(settings, catalog)
-  if (
-    settings.model &&
-    !groups.some((group) =>
-      group.options.some(
-        (option) => option.id === settings.model && option.provider === settings.provider,
-      ),
-    )
-  ) {
-    groups[0].options.push({
-      id: settings.model,
-      label: settings.model,
-      efforts: [],
-      provider: settings.provider,
-    })
-  }
+  const groups = modelOptions(settings, catalog, locale)
   modelSelect.replaceChildren(
     ...groups.map((group) => {
       const element = document.createElement('optgroup')

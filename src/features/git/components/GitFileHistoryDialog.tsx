@@ -1,19 +1,17 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api, errorCode, type GitFileHistoryEntry, type GitGraphDetail } from '../lib/ipc'
 import { reportGitError } from '../lib/gitErrors'
 import { useT } from '../i18n'
 import { GitToolDialog } from './GitToolDialog'
 import { VirtualList } from './VirtualList'
-import { GitPatchPreview } from './GitPatchPreview'
+import { GitRevisionPreview } from './GitRevisionPreview'
 import { GitFilePreviewTitle } from './GitFilePreviewTitle'
 import { GitCommitAttribution } from './GitCommitAttribution'
 import { settingsButton } from './SettingsControls'
 import { ContextMenu } from './ContextMenu'
 import { gitFileMenu } from '../lib/gitFileMenu'
 import { useGitFilePresence } from '../lib/useGitFilePresence'
-import { useGitRevisionPreview } from '../lib/useGitRevisionPreview'
 import { absoluteTime } from '../lib/format'
-const ImagePreview = lazy(() => import('./GitImagePreview'))
 
 export default function GitFileHistoryDialog({
   root,
@@ -34,12 +32,6 @@ export default function GitFileHistoryDialog({
     [selected, setSelected] = useState<GitFileHistoryEntry | null>(null),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(false)
-  const { image, diff } = useGitRevisionPreview(
-    root,
-    selected?.sha,
-    selected?.parents[0] ?? null,
-    selected?.path,
-  )
   const [detail, setDetail] = useState<{ root: string; commit: GitGraphDetail } | null>(null)
   const [menu, setMenu] = useState<{ x: number; y: number; entry: GitFileHistoryEntry } | null>(
     null,
@@ -173,20 +165,16 @@ export default function GitFileHistoryDialog({
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 overflow-hidden rounded border border-line">
-        {selected && image ? (
-          <Suspense fallback={null}>
-            <ImagePreview
-              root={root}
-              rel={selected.path}
-              sha={selected.sha}
-              parent={selected.parents[0] ?? null}
-            />
-          </Suspense>
-        ) : diff ? (
-          <GitPatchPreview patch={diff.patch} skipped={diff.binary || diff.truncated} />
+        {selected ? (
+          <GitRevisionPreview
+            root={root}
+            rel={selected.path}
+            sha={selected.sha}
+            parent={selected.parents[0] ?? null}
+          />
         ) : (
           <span className="m-auto text-muted">
-            {t(loading || selected ? 'diff.loading' : 'git.graph.empty')}
+            {t(loading ? 'diff.loading' : 'git.graph.empty')}
           </span>
         )}
       </div>

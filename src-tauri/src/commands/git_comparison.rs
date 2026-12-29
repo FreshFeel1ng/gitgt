@@ -8,7 +8,7 @@ use super::{
 };
 use crate::{
     error::{AppError, AppResult},
-    state::{assert_inside, resolve_in_root, AppState},
+    state::{assert_preview_inside, resolve_in_root, AppState},
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -112,7 +112,7 @@ impl Comparison {
         let mut args = vec![
             "-c",
             &threshold,
-            "--literal-pathspecs",
+            "--no-literal-pathspecs",
             "diff",
             "--relative",
             "--no-color",
@@ -269,14 +269,15 @@ impl Preview<'_> {
             return Err(invalid());
         }
         let path = resolve_in_root(root, self.rel)?;
-        assert_inside(root, &path)?;
+        assert_preview_inside(root, &path)?;
         Ok(path)
     }
     fn worktree_kind(&self) -> AppResult<Option<u8>> {
+        let [file, descendants] = git::file_pathspecs(self.rel);
         let output = local_bounded(
             self.root,
             &[
-                "--literal-pathspecs",
+                "--no-literal-pathspecs",
                 "ls-files",
                 "--cached",
                 "--others",
@@ -284,7 +285,8 @@ impl Preview<'_> {
                 "-t",
                 "-z",
                 "--",
-                self.rel,
+                &file,
+                &descendants,
             ],
             65536,
             self.cancel,
@@ -296,7 +298,7 @@ impl Preview<'_> {
             .copied())
     }
     fn revision(&self, sha: &str, limit: usize) -> AppResult<Option<Vec<u8>>> {
-        git_images::read_revision(&format!("{sha}:./{}", self.rel), limit, |args, cap| {
+        git_images::read_revision(sha, self.rel, limit, |args, cap| {
             local_bounded(self.root, args, cap, self.cancel)
         })
     }
@@ -341,9 +343,10 @@ impl Preview<'_> {
                 self.cancel,
             )?
         } else {
+            let [file, descendants] = git::file_pathspecs(self.rel);
             match self.pair.diff(
                 self.root,
-                &["-U3", "--", self.rel],
+                &["-U3", "--", &file, &descendants],
                 preview.bytes,
                 self.cancel,
             ) {
@@ -366,10 +369,9 @@ impl Preview<'_> {
                 return Ok(truncated());
             }
             for sha in from.into_iter().chain(to) {
-                let size =
-                    git_images::object_size(&format!("{sha}:./{}", self.rel), |args, cap| {
-                        local_bounded(self.root, args, cap, self.cancel)
-                    })?;
+                let size = git_images::object_size(sha, self.rel, |args, cap| {
+                    local_bounded(self.root, args, cap, self.cancel)
+                })?;
                 if size.is_some_and(|size| size > max) {
                     return Ok(truncated());
                 }
@@ -609,6 +611,50 @@ mod tests {
             assert!(diff("unstaged").contains(if reverse { "-after" } else { "+after" }));
         }
         assert_eq!(before, state());
+    }
+
+    #[test]
+    fn file_and_replacement_directory_previews_stay_separate_in_both_directions() {
+        let repo = TestRepo::new();
+        let rel = "same [name].svg";
+        let child = "same [name].svg/child.svg";
+        let cancel = AtomicBool::new(false);
+        repo.write(rel, "<svg>parent</svg>\n");
+        let file = repo.commit("file");
+        std::fs::remove_file(repo.root.join(rel)).unwrap();
+        std::fs::create_dir(repo.root.join(rel)).unwrap();
+        repo.write(child, "<svg>child</svg>\n");
+        repo.git(&["add", "-A"]);
+        let staged = git::read_diff_full(&repo.root, rel, true).unwrap();
+        assert!(staged.patch.contains("-<svg>parent") && !staged.patch.contains("child"));
+        let directory = repo.commit("directory");
+        for checkout in [&file, &directory] {
+            repo.git(&["checkout", "-q", "--detach", checkout]);
+            for (from, to, deleting) in [
+                (Commit(file.clone()), Commit(directory.clone()), true),
+                (Commit(directory.clone()), Commit(file.clone()), false),
+                if checkout == &directory {
+                    (Commit(file.clone()), Worktree, true)
+                } else {
+                    (Commit(directory.clone()), Worktree, false)
+                },
+            ] {
+                let page = load(&repo, pair(from, to));
+                assert_eq!(page.total, 2);
+                for (path, name, removed) in
+                    [(rel, "parent", deleting), (child, "child", !deleting)]
+                {
+                    let item = preview(&repo, &page, path, &cancel);
+                    let patch = item.patch(&git::preview_defaults().defaults).unwrap().patch;
+                    assert_eq!(patch.matches("diff --git ").count(), 1);
+                    let sign = if removed { '-' } else { '+' };
+                    assert!(patch.contains(&format!("{sign}<svg>{name}")));
+                    let image = serde_json::to_value(item.image(1024).unwrap()).unwrap();
+                    assert_eq!(image["before"]["data"].is_string(), removed);
+                    assert_eq!(image["after"]["data"].is_string(), !removed);
+                }
+            }
+        }
     }
 
     #[test]

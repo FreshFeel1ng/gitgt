@@ -9,6 +9,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type CSSProperties,
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -69,13 +70,16 @@ import { AiMascot, useMotionReduced } from './AiMascot'
 import { motionReduced, playAiActivation, playMascotPoke } from './motion'
 import {
   discoverAgents,
+  catalogModel,
   discoverModels,
+  nativeModel,
   modelOptions,
   modelSelection,
   modelValue,
   effortLabel,
   effortOptions,
 } from './models'
+import { modelRevision, subscribeModels } from './availability'
 import { useGit } from '../git/store/git'
 import { renderReleaseNotes } from '../../shared/release-markdown'
 import './ai.css'
@@ -85,6 +89,7 @@ const AssistantPanel = lazy(() => import('./AssistantPanel'))
 const AI_PICKER_LAYER = 240
 type QueuedTask = AiTask & { refreshDraft?: () => AiTask | null }
 type ComposerDraft = { prompt: string; quote: string; attachments: AiAttachment[] }
+const EMPTY_MODELS: AgentModel[] = []
 const EMPTY: AiHistory = { messages: [], usage: [] }
 const remembered = new Map<string, AiRoute>()
 function rememberRoute(root: string, route: AiRoute) {
@@ -141,7 +146,17 @@ export default function AiHost({
   const [route, setRoute] = useState<AiRoute>(
     () => remembered.get(root) ?? taskRoute(settings, 'chat'),
   )
-  const [catalog, setCatalog] = useState<AgentModel[]>([])
+  const catalogRevision = useSyncExternalStore(subscribeModels, modelRevision)
+  const selectedCatalogModel = catalogModel(route)
+  const [loadedCatalog, setCatalog] = useState<{
+    agent: string
+    revision: number
+    models: AgentModel[]
+  }>()
+  const catalog =
+    loadedCatalog?.agent === route.agent && loadedCatalog.revision === catalogRevision
+      ? loadedCatalog.models
+      : EMPTY_MODELS
   const [agents, setAgents] = useState<AgentInfo[]>([])
   const [attachments, setAttachments] = useState(() => aiAttachments(root))
   const [background, setBackground] = useState(() => aiBackground(root))
@@ -211,7 +226,14 @@ export default function AiHost({
   const lastCatalog = useRef(catalog)
   lastCatalog.current = catalog
   const historyRequest = useRef(0)
-  const load = () => loadHistory(++historyRequest.current)
+  const historyRead = useRef<Promise<boolean> | null>(null)
+  const load = () => {
+    const pending = loadHistory(++historyRequest.current).finally(() => {
+      if (historyRead.current === pending) historyRead.current = null
+    })
+    historyRead.current = pending
+    return pending
+  }
   const closeTimer = useRef<number | undefined>(undefined)
   const closingRef = useRef(false)
   const flight = useRef<(() => void) | undefined>(undefined)
@@ -251,6 +273,7 @@ export default function AiHost({
               normalizeAi({ ...currentSettings.current, ...value.selection }),
             )
             rememberRoute(root, restored)
+            lastRoute.current = restored
             setRoute(restored)
           }
           return true
@@ -289,11 +312,6 @@ export default function AiHost({
   const run = async (task: AiTask, manual = false, draft?: ComposerDraft) => {
     const config = currentSettings.current
     const kind = taskKind(task)
-    const chosenRoute = manual ? lastRoute.current : taskRoute(config, kind)
-    if (!chosenRoute.agent) {
-      setError(t('选择 Agent'))
-      return
-    }
     if (taskId.current || applyingRef.current || compactingRef.current) {
       setError(t('等待 AI 回复'))
       return
@@ -326,6 +344,17 @@ export default function AiHost({
     if (reviewing) setLastReview(null)
     let completed = false
     try {
+      // First send can race the restoration of an explicit project route.
+      while (manual && !remembered.has(root) && historyRead.current) {
+        const loaded = await historyRead.current
+        if (!alive.current || taskId.current !== id || (!loaded && !historyRead.current)) return
+      }
+      const inheritChat = manual && !remembered.has(root)
+      const chosenRoute = manual ? lastRoute.current : taskRoute(config, kind)
+      if (!chosenRoute.agent) {
+        setError(t('选择 Agent'))
+        return
+      }
       await flushAiBehaviors(root)
       if (!alive.current || taskId.current !== id) return
       const carryHistory =
@@ -365,8 +394,8 @@ export default function AiHost({
         (context.carryTokens ?? 0) +
         Math.ceil((new TextEncoder().encode(prompt).length + 1024) / 3)
       const selectedModel =
-        chosenRoute.agent === lastRoute.current.agent && !chosenRoute.provider
-          ? lastCatalog.current.find((model) => model.id === chosenRoute.model)
+        chosenRoute.agent === lastRoute.current.agent
+          ? nativeModel(chosenRoute, lastCatalog.current)
           : undefined
       const threshold = Math.min(
         24000,
@@ -398,7 +427,7 @@ export default function AiHost({
           root,
           route: chosenRoute,
           task: manual ? 'chat' : kind,
-          inheritChat: manual && !remembered.has(root),
+          inheritChat,
           scope: task.scope,
           prompt:
             partial && (reviewing || task.scope.kind === 'conflict')
@@ -659,7 +688,6 @@ export default function AiHost({
   useEffect(() => {
     if (!open) return
     let active = true
-    setCatalog([])
     void discoverAgents()
       .then((items) => {
         if (!active) return
@@ -669,13 +697,13 @@ export default function AiHost({
       .catch(() => {})
     void discoverModels({ ...settings, ...route })
       .then((value) => {
-        if (active) setCatalog(value)
+        if (active) setCatalog({ agent: route.agent, revision: catalogRevision, models: value })
       })
       .catch(() => {})
     return () => {
       active = false
     }
-  }, [route.agent, open])
+  }, [route.agent, selectedCatalogModel, open, catalogRevision])
   useEffect(() => {
     if (scroll.current && following.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [stream, history.messages, open, taskLabel, error, notice, candidate, decision, applying])
@@ -814,6 +842,7 @@ export default function AiHost({
       setQueued([])
       setFailedTask(null)
       setHistory(EMPTY)
+      setSearch('')
       setReplyTarget('')
       setStream('')
       setError('')
@@ -858,20 +887,23 @@ export default function AiHost({
       element.style.removeProperty('--ai-mask')
     }
   }, [style])
-  const available = modelOptions({ ...settings, ...route }, catalog)
-  if (
-    route.model &&
-    !available.some((group) =>
-      group.options.some((model) => model.id === route.model && model.provider === route.provider),
+  const { models, efforts } = useMemo(() => {
+    const selection = { ...settings, ...route }
+    const models = modelOptions(selection, catalog, locale).flatMap((group) =>
+      group.options.map((model) => ({
+        id: modelValue(model.provider, model.id),
+        label: model.label || t('默认'),
+        description: model.provider ? group.label : model.configured ? t('本机配置') : undefined,
+      })),
     )
-  )
-    available[0].options.push({
-      id: route.model,
-      label: route.model,
-      provider: route.provider,
-      efforts: [],
-    })
-  const availableEfforts = effortOptions({ ...settings, ...route }, catalog)
+    const levels = new Set(effortOptions(selection, catalog))
+    if (route.effort) levels.add(route.effort)
+    const efforts = [
+      { id: '', label: t('默认') },
+      ...Array.from(levels, (id) => ({ id, label: effortLabel(locale, id) })),
+    ]
+    return { models, efforts }
+  }, [settings, route, catalog, locale])
   const usage = history.usage.reduce(
     (sum, day) => ({
       input: sum.input + day.usage.input,
@@ -885,11 +917,12 @@ export default function AiHost({
     { input: 0, output: 0, cached: 0, cacheWrite: 0, reasoning: 0, tasks: 0, unknownTasks: 0 },
   )
   const total = usage.input + usage.output
+  const contextRoute = history.contextRoute ?? history.selection
   const nativeContext =
-    history.context?.estimated ||
-    (history.selection?.agent === route.agent &&
-      history.selection?.provider === route.provider &&
-      history.selection?.model === route.model)
+    (!contextRoute && history.context?.estimated) ||
+    (contextRoute?.agent === route.agent &&
+      contextRoute.provider === route.provider &&
+      contextRoute.model === route.model)
       ? history.context
       : undefined
   const context =
@@ -906,8 +939,7 @@ export default function AiHost({
           estimated: true,
         }
       : undefined)
-  const contextWindow =
-    context?.window ?? catalog.find((model) => model.id === route.model)?.contextWindow
+  const contextWindow = context?.window ?? nativeModel(route, catalog)?.contextWindow
   const percent =
     context && contextWindow
       ? Math.min(100, Math.round((context.used / contextWindow) * 100))
@@ -994,7 +1026,10 @@ export default function AiHost({
                   className="ai-small"
                   aria-label={t('搜索会话')}
                   data-tip={t('搜索会话')}
-                  onClick={() => setSearchOpen((value) => !value)}
+                  onClick={() => {
+                    setSearch('')
+                    setSearchOpen((value) => !value)
+                  }}
                 >
                   <Icon name="search" size={13} />
                 </button>
@@ -1364,17 +1399,7 @@ export default function AiHost({
                       hideLabel
                       searchable
                       value={modelValue(route.provider, route.model)}
-                      options={available.flatMap((group) =>
-                        group.options.map((model) => ({
-                          id: modelValue(model.provider, model.id),
-                          label: model.label || t('默认'),
-                          description: model.provider
-                            ? group.label
-                            : model.configured
-                              ? t('本机配置')
-                              : undefined,
-                        })),
-                      )}
+                      options={models}
                       disabled={!!active || compacting}
                       className={`${pickerClass} ai-model-picker`}
                       minMenuWidth={250}
@@ -1386,12 +1411,7 @@ export default function AiHost({
                       label={t('推理强度')}
                       hideLabel
                       value={route.effort}
-                      options={[
-                        { id: '', label: t('默认') },
-                        ...Array.from(
-                          new Set([...availableEfforts, ...(route.effort ? [route.effort] : [])]),
-                        ).map((effort) => ({ id: effort, label: effortLabel(locale, effort) })),
-                      ]}
+                      options={efforts}
                       disabled={!!active || compacting}
                       className={`${pickerClass} ai-effort-picker`}
                       menuLayer={AI_PICKER_LAYER}

@@ -432,7 +432,7 @@ fn preview_text(text: &str) -> AppResult<Preview> {
                 .count();
         let end_line = start_line + text[block.start..block.end].lines().count() - 1;
         blocks.push(PreviewBlock {
-            id: block_id(&text, &block),
+            id: block_id(text, &block),
             before: text[previous..block.start].into(),
             start_line,
             end_line,

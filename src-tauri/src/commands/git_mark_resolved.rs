@@ -34,9 +34,9 @@ fn markers(path: &Path) -> AppResult<bool> {
             if count < prefix.len() {
                 prefix[count] = *byte;
                 count += 1;
-            }
-            if count == prefix.len() && super::git_conflicts::has_marker_prefix(&prefix) {
-                return Ok(true);
+                if count == prefix.len() && super::git_conflicts::has_marker_prefix(&prefix) {
+                    return Ok(true);
+                }
             }
         }
     }
@@ -103,6 +103,17 @@ pub fn git_mark_resolved(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_line_prefixes_are_markers_even_across_buffer_boundaries() {
+        let repo = super::super::git_test_repo::TestRepo::new();
+        for offset in 1..7 {
+            let prefix = "x".repeat(8192 - 1 - offset);
+            repo.write("file", &format!("{prefix}\n<<<<<<< ours\n"));
+            assert!(markers(&repo.root.join("file")).unwrap());
+            repo.write("file", &format!("{prefix} <<<<<<< ours\n"));
+            assert!(!markers(&repo.root.join("file")).unwrap());
+        }
+    }
     #[test]
     fn preserves_manual_content_and_preflights_every_file_before_staging() {
         let repo = super::super::git_test_repo::TestRepo::new();

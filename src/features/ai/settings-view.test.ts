@@ -2,11 +2,12 @@ import { expect, it, vi } from 'vitest'
 vi.mock('../../lib/api', () => ({ native: true }))
 import { loadShellCatalog, translate } from '../../i18n'
 import { DEFAULT_PREFERENCES } from '../../lib/settings'
-import { aiMask } from './icons'
+import { agentImages, aiMask } from './icons'
 import sparkles from './sparkles.svg?inline'
-import { aiApi, errorMessage } from './api'
+import { aiApi, errorMessage, type AgentModel } from './api'
 import { publishAgents } from './availability'
 import { bindAiSettings, renderAiSettings } from './settings-view'
+import { normalizeAi } from './preferences'
 
 it('localizes each AI accent choice and its tooltip without changing the saved preset ID', async () => {
   for (const locale of ['zh-CN', 'en', 'fr', 'ru'] as const) {
@@ -102,6 +103,9 @@ it('shows actionable diagnostics in the application language', async () => {
     for (const locale of ['zh-CN', 'en', 'fr'] as const) {
       await loadShellCatalog(locale)
       document.documentElement.lang = locale
+      expect(errorMessage({ code: 'ai.modelUnavailable', params: {} })).toBe(
+        translate(locale, '模型不可用'),
+      )
       expect(errorMessage({ code: 'ai.credentialsMissing', params: {} })).toBe(
         translate(locale, 'Agent 缺少凭据'),
       )
@@ -110,6 +114,107 @@ it('shows actionable diagnostics in the application language', async () => {
     document.documentElement.lang = old
   }
 })
+
+it('uses Antigravity CLI for native discovery and connection tests without offering it as a custom provider adapter', async () => {
+  const route = { agent: 'antigravity', provider: '', model: 'local', effort: '' }
+  const preferences = { ...DEFAULT_PREFERENCES, ai: normalizeAi({ enabled: true, ...route }) }
+  const root = document.body.appendChild(document.createElement('div'))
+  publishAgents([
+    { id: route.agent, name: 'Antigravity CLI', installed: true, supported: true, version: '' },
+  ])
+  const models = vi
+    .spyOn(aiApi, 'models')
+    .mockResolvedValue([{ id: 'local', label: 'Local model', efforts: [] }])
+  const run = vi.spyOn(aiApi, 'run').mockResolvedValue({ text: 'OK', recovered: false })
+  try {
+    root.innerHTML = renderAiSettings(preferences)
+    bindAiSettings(root, preferences, vi.fn())
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-ai-model]')?.textContent).toContain('Local model'),
+    )
+    expect(models).toHaveBeenCalledWith(
+      expect.objectContaining({ agent: route.agent, provider: '' }),
+    )
+    expect(root.querySelector<HTMLSelectElement>('[data-ai-agent]')?.value).toBe(route.agent)
+    expect(root.querySelector('[data-ai-agent-list]')?.textContent).toContain('Antigravity CLI')
+    expect(agentImages[route.agent]).toBeTruthy()
+    expect(root.querySelector('.ai-agent-logo-mask')?.getAttribute('style')).toContain(
+      agentImages[route.agent],
+    )
+    expect(root.querySelector('[data-provider-agents] option[value="antigravity"]')).toBeNull()
+    root.querySelector<HTMLButtonElement>('[data-ai-test]')!.click()
+    await vi.waitFor(() =>
+      expect(run).toHaveBeenCalledWith(
+        expect.objectContaining({ route, providerConfig: undefined }),
+      ),
+    )
+  } finally {
+    root.remove()
+    models.mockRestore()
+    run.mockRestore()
+    publishAgents([])
+  }
+})
+
+it.each(['success', 'failure'])(
+  'allows another Agent scan while models load and ignores a late catalog %s',
+  async (outcome) => {
+    const preferences = {
+      ...DEFAULT_PREFERENCES,
+      locale: 'zh-CN' as const,
+      ai: { ...DEFAULT_PREFERENCES.ai, enabled: true, agent: 'opencode' },
+    }
+    const root = document.createElement('div')
+    document.body.append(root)
+    const detect = vi
+      .spyOn(aiApi, 'detect')
+      .mockResolvedValue([
+        { id: 'opencode', name: 'OpenCode', version: '1', installed: true, supported: true },
+      ])
+    let finish!: () => void
+    const pending = new Promise<AgentModel[]>((resolve, reject) => {
+      finish = () =>
+        outcome === 'success'
+          ? resolve([{ id: 'old', label: 'Old', efforts: [] }])
+          : reject(new Error('stale failure'))
+    })
+    const models = vi
+      .spyOn(aiApi, 'models')
+      .mockReturnValueOnce(pending)
+      .mockResolvedValue([{ id: 'fresh', label: 'Fresh', efforts: [] }])
+    try {
+      root.innerHTML = renderAiSettings(preferences)
+      bindAiSettings(root, preferences, vi.fn(), Promise.resolve())
+      const scan = root.querySelector<HTMLButtonElement>('[data-ai-redetect]')!
+      const agent = root.querySelector<HTMLSelectElement>('[data-ai-agent]')!
+      const model = root.querySelector<HTMLSelectElement>('[data-ai-model]')!
+      const test = root.querySelector<HTMLButtonElement>('[data-ai-test]')!
+      const list = root.querySelector('[data-ai-agent-list]')!
+      const message = root.querySelector('[data-ai-default-test-result]')!
+      await vi.waitFor(() => expect(models).toHaveBeenCalledOnce())
+      expect(scan.disabled).toBe(false)
+      expect(list.textContent).toContain('OpenCode')
+      detect.mockRejectedValueOnce(new Error('probe failed'))
+      scan.click()
+      await vi.waitFor(() => expect(message.textContent).toBe('probe failed'))
+      expect(list.textContent).toBe('')
+      expect([agent.disabled, model.disabled, test.disabled]).toEqual([true, true, true])
+      scan.click()
+      await vi.waitFor(() => expect(model.textContent).toContain('Fresh'))
+      finish()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(model.textContent).toContain('Fresh')
+      expect(model.textContent).not.toContain('Old')
+      expect(message.textContent).toBe('')
+      expect([agent.disabled, model.disabled, test.disabled]).toEqual([false, false, false])
+    } finally {
+      finish()
+      root.remove()
+      publishAgents([])
+      vi.restoreAllMocks()
+    }
+  },
+)
 
 it('uses the same local double-star asset as the default icon and the first-paint fallback', () => {
   expect(aiMask(DEFAULT_PREFERENCES.ai.icon)).toBe(`url("${sparkles}")`)
@@ -162,6 +267,54 @@ it('offers installed task models on expansion and resets one or all overrides wi
     expect(save).toHaveBeenLastCalledWith({ ai: { ...ai, taskRoutes: {} } })
     root.querySelector<HTMLButtonElement>('[data-ai-switch="assistantEnabled"]')!.click()
     expect(save).toHaveBeenLastCalledWith({ ai: { ...ai, assistantEnabled: true } })
+  } finally {
+    root.remove()
+    models.mockRestore()
+    publishAgents([])
+  }
+})
+
+it('lists an installed older CLI as needing an update and keeps it out of usable routes', async () => {
+  await loadShellCatalog('zh-CN')
+  const agent = 'antigravity'
+  const preferences = {
+    ...DEFAULT_PREFERENCES,
+    locale: 'zh-CN' as const,
+    ai: normalizeAi({ enabled: true, agent, taskRoutes: { summary: { agent } } }),
+  }
+  const root = document.body.appendChild(document.createElement('div'))
+  publishAgents([
+    { id: agent, name: 'Antigravity CLI', version: 'old', installed: true, supported: false },
+    { id: 'codex', name: 'Codex', version: '', installed: true, supported: true },
+    { id: 'cursor', name: 'Cursor Agent', version: '', installed: false, supported: false },
+    { id: 'claude', name: 'Claude Code', version: '', installed: false, supported: true },
+  ])
+  const models = vi.spyOn(aiApi, 'models').mockResolvedValue([])
+  try {
+    root.innerHTML = renderAiSettings(preferences)
+    bindAiSettings(root, preferences, vi.fn())
+    await vi.waitFor(() =>
+      expect(root.querySelector('[data-ai-agent] option[value="codex"]')).not.toBeNull(),
+    )
+    const rows = Array.from(root.querySelectorAll('.ai-agent-line'), (line) => line.textContent)
+    expect(rows).toEqual([
+      expect.stringMatching(/Antigravity CLI.*需要更新/),
+      expect.stringMatching(/Codex.*已安装/),
+      expect.stringMatching(/Claude Code.*未安装/),
+    ])
+    expect(root.querySelector('[data-ai-agent] option[value="antigravity"]')).toBeNull()
+    expect(root.querySelector<HTMLButtonElement>('[data-ai-test]')?.disabled).toBe(true)
+    expect(root.querySelector<HTMLSelectElement>('[data-ai-model]')?.disabled).toBe(true)
+    const tasks = root.querySelector<HTMLDetailsElement>('[data-task-models]')!
+    tasks.open = true
+    tasks.dispatchEvent(new Event('toggle'))
+    expect(
+      tasks.querySelector<HTMLOptionElement>('[data-ai-task="summary"] option[value="antigravity"]')
+        ?.disabled,
+    ).toBe(true)
+    expect(models).not.toHaveBeenCalled()
+    tasks.open = false
+    tasks.dispatchEvent(new Event('toggle'))
   } finally {
     root.remove()
     models.mockRestore()

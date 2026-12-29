@@ -16,9 +16,21 @@ Repeated requests during the refresh share a single Fetch All. Switching project
 skips it. If no remote is configured, the local refresh completes quietly. Standalone Fetch still
 reports the missing remote. Other Fetch errors remain visible in both paths.
 
+Branch identity uses full ref namespaces, including when a tag shadows a branch. Selected files,
+submodules and subtree paths use literal Git path semantics for edits and conflict resets.
+Project configuration is drained while Git runs and respects Git boolean spellings. On focus,
+wait for project preferences before scheduling Fetch. Refresh and background requests recheck
+their respective switches immediately before fetching. A closed view ignores late reads and
+branch navigation, and only the owning window receives its task output.
+
 ## Optional review and workflow tools
 
 In status and commit trees, a deleted file and its same-name replacement directory (or the reverse) have independent rows. Collapsing a directory hides only its descendants. Left collapses and Right expands. Range selection follows the visible file order. A focused row control handles its own Enter key.
+
+Batch file actions preserve selection order within the current section and text filter. Collapsing a
+directory preserves matching selected descendants. If the menu target leaves the section or filter,
+dismiss its menu. Double-clicking a retained row during search debounce or loading uses the shared
+commit locator with the existing filter lock.
 
 During input method composition, repository and branch searches, commit history and menu searches leave confirmation and navigation to the input method. A nested cleanup, branch, tag or commit dialog owns dismissal until it closes. The parent keeps its filters and selection.
 
@@ -27,6 +39,12 @@ its historical path. Reads are anchored to a commit, cancellable, capped at 100 
 three retained pages; rows and text previews are virtualized. macOS Quick Look is explicit and uses
 the system viewer, with an 8-MiB file/blob cap and one owned process. Historical files live in an
 owned temporary directory removed when the viewer closes; application/window exit closes its viewer.
+
+Each file history page follows renames from the pinned revision and counts only changes to that
+file. A same-name directory contributes no descendant patches or image data to the file preview.
+A path below a directory replaced by a file can still be previewed after checking the nearest
+existing ancestor. File history and Stash distinguish binary files from oversized text and allow
+retry after an interrupted or failed text read.
 
 Mark Resolved stages manually edited conflict files without replacing their contents. Every selected
 file is preflighted for actual unmerged status, safe paths and remaining conflict markers before any
@@ -100,6 +118,10 @@ clean merge, incompatible fast-forward-only policy, likely conflicts or unavaila
 number of conflicting files to see the first 20 paths. A missing capability, unsupported merge
 configuration, error or timeout leaves the estimate unavailable. The user can merge immediately.
 Only the real operation decides the outcome.
+
+Single-remote Fetch, its dialog and the AI operations preview use the exact configured
+`branch.<current>.remote` when available, even without a merge ref. Fall back to `origin`, then
+the first remote. A remote name may itself contain a slash. Explicit selections still take priority.
 
 Fetch and Pull are separate actions. Fetch updates the selected remote's tracking refs and optional
 configured caches; it does not integrate into the worktree. Pull invokes Git's native Pull against the

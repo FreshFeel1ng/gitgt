@@ -12,6 +12,7 @@ mod runtime_memory;
 mod settings_transfer;
 mod shell_windows;
 mod state;
+mod text;
 mod update_coordinator;
 #[cfg(any(target_os = "windows", test))]
 mod update_temp_cleanup;
@@ -24,21 +25,25 @@ fn config() -> Value {
     serde_json::from_str(include_str!("../../app.config.json")).expect("validated app.config.json")
 }
 
-fn updates_ready(app: &tauri::AppHandle) -> bool {
-    let product = config();
+fn development_build(product: &Value, identifier: &str) -> bool {
+    product["identifier"].as_str() != Some(identifier)
+}
+
+fn updates_ready(product: &Value, identifier: &str) -> bool {
     !cfg!(debug_assertions)
-        && product["identifier"].as_str() == Some(app.config().identifier.as_str())
+        && !development_build(product, identifier)
         && product["updates"]["enabled"] == true
 }
 
 #[tauri::command]
 fn app_info(app: tauri::AppHandle) -> Value {
     let config = config();
-    let development = config["identifier"].as_str() != Some(app.config().identifier.as_str());
+    let identifier = &app.config().identifier;
     json!({"name": app.config().product_name, "version": app.package_info().version.to_string(),
         "preferencesPath": app.path().app_config_dir().ok().map(|path| path.join("preferences.json").to_string_lossy().into_owned()),
         "platform": std::env::consts::OS, "architecture": std::env::consts::ARCH,
-        "debug": cfg!(debug_assertions) || development, "updatesReady": updates_ready(&app) })
+        "debug": cfg!(debug_assertions) || development_build(&config, identifier),
+        "updatesReady": updates_ready(&config, identifier) })
 }
 
 #[tauri::command]
@@ -154,26 +159,6 @@ fn main() {
             let _ = window_activation::activate(app, "main");
         }))
         .setup(|app| {
-            #[cfg(target_os = "windows")]
-            {
-                let app_name = app.package_info().name.clone();
-                // Keep temp-folder scanning and deletion off the startup path. The installer may
-                // still be finishing just after it launches the new app, so repeat once after the
-                // same safety window instead of polling the temp directory.
-                drop(std::thread::spawn(move || {
-                    if let Err(error) =
-                        update_temp_cleanup::cleanup_stale_update_temp_dirs(&app_name)
-                    {
-                        eprintln!("Could not clean stale update installer files: {error}");
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(15 * 60));
-                    if let Err(error) =
-                        update_temp_cleanup::cleanup_stale_update_temp_dirs(&app_name)
-                    {
-                        eprintln!("Could not clean stale update installer files: {error}");
-                    }
-                }));
-            }
             if let Err(error) = error_log::initialize_error_log(app.handle()) {
                 eprintln!("Could not initialize the local error log: {error}");
             }
@@ -187,9 +172,11 @@ fn main() {
             if let Err(error) = native_menu::initialize_dock_menu(app.handle()) {
                 eprintln!("GitGT Dock menu setup failed: {error}");
             }
-            if updates_ready(app.handle()) {
+            if updates_ready(&config(), &app.config().identifier) {
                 app.handle()
                     .plugin(tauri_plugin_updater::Builder::new().build())?;
+                #[cfg(target_os = "windows")]
+                update_temp_cleanup::schedule(app.package_info().name.clone());
             }
             if let Some(window) = app.get_webview_window("main") {
                 window_cursor::install(app.handle(), window.label());

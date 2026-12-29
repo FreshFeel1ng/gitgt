@@ -2,6 +2,8 @@
 
 ## 运行与开发
 
+验收版与正式版使用不同的应用标识。macOS 清理按标识和应用文件名识别 Dev。Windows 打包的验收版使用独立的 `GitGT Dev.exe`，卸载前检查安装位置和产品名称，遇到同名异路径进程时停止。源码开发模式仍使用 Cargo 的默认程序名。Windows 更新临时文件仅由启用正式更新器的版本按安装器名称和目录内容清理。
+
 需要 Git、Node.js 22.12+、pnpm 10、Rust 1.90+，以及 [Tauri 前置环境](https://v2.tauri.app/start/prerequisites/)：macOS Xcode 命令行工具；Windows C++ 构建工具和 WebView2。
 
 ```sh

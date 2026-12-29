@@ -1,6 +1,6 @@
 use super::{
     git,
-    git_graph::{bounded, read_job, strings},
+    git_graph::{bounded, limits, read_job, strings},
     git_repositories::validate_clone_url,
 };
 use crate::{
@@ -8,12 +8,18 @@ use crate::{
     state::AppState,
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path, sync::atomic::AtomicBool};
+use std::{
+    collections::BTreeMap,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 use tauri::{State, Window};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NestedEntry {
+    #[serde(skip)]
+    section: String,
     path: String,
     url: String,
     branch: String,
@@ -43,8 +49,13 @@ fn path(root: &Path, relative: &str) -> AppResult<std::path::PathBuf> {
     }
     Ok(absolute)
 }
-fn read_config(root: &str, args: &[&str], cancel: Option<&AtomicBool>) -> AppResult<String> {
-    match bounded(root, &strings(args), 64 * 1024, cancel) {
+fn read_config(
+    root: &str,
+    args: &[&str],
+    cap: usize,
+    cancel: Option<&AtomicBool>,
+) -> AppResult<String> {
+    match bounded(root, &strings(args), cap, cancel) {
         Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
         Err(error) if error.params.get("exitCode").is_some_and(|code| code == "1") => {
             Ok(String::new())
@@ -53,128 +64,108 @@ fn read_config(root: &str, args: &[&str], cancel: Option<&AtomicBool>) -> AppRes
     }
 }
 fn entries(root: &Path, kind: &str, cancel: Option<&AtomicBool>) -> AppResult<NestedList> {
-    let text = root.to_string_lossy();
-    let mut result = BTreeMap::new();
-    if kind == "submodule" {
-        let modules = root.join(".gitmodules");
-        if !modules.exists() {
-            return Ok(NestedList {
-                entries: vec![],
-                available: true,
-            });
+    let check_cancelled = || {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            Err(AppError::c("git.readCancelled"))
+        } else {
+            Ok(())
         }
-        crate::state::assert_inside(root, &modules)?;
-        let data = read_config(
-            &text,
+    };
+    check_cancelled()?;
+    let text = root.to_string_lossy();
+    let submodule = kind == "submodule";
+    let args: &[&str] = match kind {
+        "submodule" => {
+            let modules = root.join(".gitmodules");
+            if !modules.exists() {
+                return Ok(NestedList {
+                    entries: vec![],
+                    available: true,
+                });
+            }
+            crate::state::assert_inside(root, &modules)?;
             &[
                 "config",
                 "--file",
                 ".gitmodules",
                 "--null",
                 "--get-regexp",
-                "^submodule\\..*\\.path$",
-            ],
-            cancel,
-        )?;
-        for record in data.split('\0') {
-            let Some((key, rel)) = record.split_once('\n') else {
-                continue;
-            };
-            let absolute = path(root, rel)?;
-            if key.len() > 512 {
-                return Err(AppError::c("git.outputLimit"));
-            }
-            let url = read_config(
-                &text,
-                &[
-                    "config",
-                    "--file",
-                    ".gitmodules",
-                    "--get",
-                    &format!("{}.url", key.trim_end_matches(".path")),
-                ],
-                cancel,
-            )?
-            .trim()
-            .to_owned();
-            let branch = read_config(
-                &text,
-                &[
-                    "config",
-                    "--file",
-                    ".gitmodules",
-                    "--get",
-                    &format!("{}.branch", key.trim_end_matches(".path")),
-                ],
-                cancel,
-            )?
-            .trim()
-            .to_owned();
-            result.insert(
-                rel.to_owned(),
-                NestedEntry {
-                    path: rel.into(),
-                    url,
-                    branch,
-                    initialized: absolute.join(".git").exists(),
-                },
-            );
-            if result.len() > 64 {
-                return Err(AppError::c("git.outputLimit"));
-            }
+                r"^submodule\..*\.(path|url|branch)$",
+            ]
         }
+        "subtree" => &[
+            "config",
+            "--local",
+            "--null",
+            "--get-regexp",
+            r"^gitgt\.subtree\..*\.(path|url|branch)$",
+        ],
+        _ => return Err(AppError::c("git.invalidQuery")),
+    };
+    // Read all three keys from one bounded snapshot. Keep the final URL/branch
+    // as git config --get does, including sections whose name ends in ".path".
+    let data = read_config(&text, args, limits().structured_bytes, cancel)?;
+    let mut options = BTreeMap::new();
+    let mut paths = BTreeMap::new();
+    let mut path_bytes = 0;
+    for record in data.split_terminator('\0') {
+        let Some((key, value)) = record.split_once('\n') else {
+            continue;
+        };
+        let Some((section, field)) = key.rsplit_once('.') else {
+            continue;
+        };
+        if value.len() > 64 * 1024 {
+            return Err(AppError::c("git.outputLimit"));
+        }
+        match field {
+            "path" => {
+                path_bytes += record.len() + 1;
+                if path_bytes > 64 * 1024 || (submodule && key.len() > 512) {
+                    return Err(AppError::c("git.outputLimit"));
+                }
+                paths.insert(value, section);
+                if paths.len() > 64 {
+                    return Err(AppError::c("git.outputLimit"));
+                }
+            }
+            "url" | "branch" => {
+                options.insert((section, field), value.trim());
+            }
+            _ => {}
+        }
+    }
+    let mut result = BTreeMap::new();
+    for (rel, section) in paths {
+        check_cancelled()?;
+        let absolute = path(root, rel)?;
+        let get = |field| {
+            options
+                .get(&(section, field))
+                .copied()
+                .unwrap_or_default()
+                .to_owned()
+        };
+        result.insert(
+            rel.to_owned(),
+            NestedEntry {
+                section: section.into(),
+                path: rel.into(),
+                url: get("url"),
+                branch: get("branch"),
+                initialized: !submodule || absolute.join(".git").exists(),
+            },
+        );
+    }
+    if submodule {
         return Ok(NestedList {
             entries: result.into_values().collect(),
             available: true,
         });
     }
-    if kind != "subtree" {
-        return Err(AppError::c("git.invalidQuery"));
-    }
-    let (_, help) = git::run_text_with_timeout(&text, &["subtree", "-h"])?;
+    let (_, help) = git::run_text_cancel(&text, &["subtree", "-h"], cancel)?;
     let available = help.contains("--prefix");
-    let data = read_config(
-        &text,
-        &[
-            "config",
-            "--local",
-            "--null",
-            "--get-regexp",
-            "^gitgt\\.subtree\\..*\\.path$",
-        ],
-        cancel,
-    )?;
-    for record in data.split('\0') {
-        let Some((key, rel)) = record.split_once('\n') else {
-            continue;
-        };
-        path(root, rel)?;
-        let prefix = key.trim_end_matches(".path");
-        let url = read_config(
-            &text,
-            &["config", "--local", "--get", &format!("{prefix}.url")],
-            cancel,
-        )?
-        .trim()
-        .to_owned();
-        let branch = read_config(
-            &text,
-            &["config", "--local", "--get", &format!("{prefix}.branch")],
-            cancel,
-        )?
-        .trim()
-        .to_owned();
-        result.insert(
-            rel.to_owned(),
-            NestedEntry {
-                path: rel.into(),
-                url,
-                branch,
-                initialized: true,
-            },
-        );
-    }
-    let data = read_config(
+    let history = read_config(
         &text,
         &[
             "log",
@@ -184,23 +175,34 @@ fn entries(root: &Path, kind: &str, cancel: Option<&AtomicBool>) -> AppResult<Ne
             "--format=%B",
             "--grep=git-subtree-dir:",
         ],
+        64 * 1024,
         cancel,
-    )
-    .unwrap_or_default();
-    for line in data.lines() {
-        if let Some(rel) = line.strip_prefix("git-subtree-dir: ") {
-            if path(root, rel).is_ok() {
-                result.entry(rel.into()).or_insert(NestedEntry {
+    );
+    let history = match history {
+        Err(error) if error.code == "git.readCancelled" => return Err(error),
+        other => other.unwrap_or_default(),
+    };
+    for rel in history
+        .lines()
+        .filter_map(|line| line.strip_prefix("git-subtree-dir: "))
+    {
+        check_cancelled()?;
+        // A historical trailer can outlive a removal or exist only on another branch.
+        if !result.contains_key(rel) && path(root, rel).is_ok_and(|dir| dir.is_dir()) {
+            result.insert(
+                rel.into(),
+                NestedEntry {
+                    section: String::new(),
                     path: rel.into(),
                     url: String::new(),
                     branch: String::new(),
                     initialized: true,
-                });
+                },
+            );
+            if result.len() > 64 {
+                return Err(AppError::c("git.outputLimit"));
             }
         }
-    }
-    if result.len() > 64 {
-        return Err(AppError::c("git.outputLimit"));
     }
     Ok(NestedList {
         entries: result.into_values().collect(),
@@ -238,6 +240,53 @@ fn run(root: &str, args: &[&str]) -> AppResult<String> {
         Err(AppError::new(text))
     }
 }
+
+// Some Git versions cannot remove a section whose quoted name contains ']'.
+// Let Git edit exact keys only when the original registration survived git rm.
+fn finish_submodule_removal(root: &Path, entry: &NestedEntry) -> AppResult<()> {
+    if !entry.section.contains(']') {
+        return Ok(());
+    }
+    let text = root.to_string_lossy();
+    let list = entries(root, "submodule", None)?;
+    if !list
+        .entries
+        .iter()
+        .any(|e| e.section == entry.section && e.path == entry.path && e.url == entry.url)
+    {
+        return Ok(());
+    }
+    run(&text, &["diff", "--quiet", "--", ".gitmodules"])?;
+    run(&text, &["diff", "--cached", "--quiet", "--", ".gitmodules"])?;
+    for source in [&["--file", ".gitmodules"][..], &["--local"][..]] {
+        let mut args = vec!["config"];
+        args.extend_from_slice(source);
+        let keys = read_config(
+            &text,
+            &[args.as_slice(), &["--null", "--name-only", "--list"]].concat(),
+            limits().structured_bytes,
+            None,
+        )?;
+        let mut fields = std::collections::BTreeSet::new();
+        for key in keys.split_terminator('\0') {
+            if key
+                .rsplit_once('.')
+                .is_some_and(|(name, _)| name == entry.section)
+            {
+                fields.insert(key);
+                if fields.len() > 64 {
+                    return Err(AppError::c("git.outputLimit"));
+                }
+            }
+        }
+        for key in fields {
+            run(&text, &[args.as_slice(), &["--unset-all", key]].concat())?;
+        }
+    }
+    run(&text, &["add", "--", ".gitmodules"])?;
+    Ok(())
+}
+
 fn mutate(root: &Path, request: &NestedRequest) -> AppResult<String> {
     let text = root.to_string_lossy();
     let absolute = path(root, &request.path)?;
@@ -272,7 +321,7 @@ fn mutate(root: &Path, request: &NestedRequest) -> AppResult<String> {
                 if absolute.exists() {
                     return Err(AppError::c("git.destinationExists"));
                 }
-                let mut args = vec!["submodule", "add"];
+                let mut args = vec!["--literal-pathspecs", "submodule", "add"];
                 if !request.branch.is_empty() {
                     super::git_ui::validate_name(&text, &request.branch)?;
                     args.extend(["-b", &request.branch]);
@@ -282,9 +331,25 @@ fn mutate(root: &Path, request: &NestedRequest) -> AppResult<String> {
             }
             "update" | "init" => run(
                 &text,
-                &["submodule", "update", "--init", "--", &request.path],
+                &[
+                    "--literal-pathspecs",
+                    "submodule",
+                    "update",
+                    "--init",
+                    "--",
+                    &request.path,
+                ],
             ),
-            "sync" => run(&text, &["submodule", "sync", "--", &request.path]),
+            "sync" => run(
+                &text,
+                &[
+                    "--literal-pathspecs",
+                    "submodule",
+                    "sync",
+                    "--",
+                    &request.path,
+                ],
+            ),
             "remove" => {
                 if absolute.join(".git").exists() {
                     let child = git::read_status(&absolute)?;
@@ -297,8 +362,22 @@ fn mutate(root: &Path, request: &NestedRequest) -> AppResult<String> {
                         return Err(AppError::c("git.branchDirty"));
                     }
                 }
-                run(&text, &["submodule", "deinit", "--", &request.path])?;
-                run(&text, &["rm", "--", &request.path])
+                run(
+                    &text,
+                    &[
+                        "--literal-pathspecs",
+                        "submodule",
+                        "deinit",
+                        "--",
+                        &request.path,
+                    ],
+                )?;
+                let output = run(&text, &["--literal-pathspecs", "rm", "--", &request.path])?;
+                finish_submodule_removal(
+                    root,
+                    registered.ok_or_else(|| AppError::c("git.graphChanged"))?,
+                )?;
+                Ok(output)
             }
             _ => Err(AppError::c("git.invalidQuery")),
         }
@@ -307,7 +386,10 @@ fn mutate(root: &Path, request: &NestedRequest) -> AppResult<String> {
             return Err(AppError::c("git.subtreeUnavailable"));
         }
         if request.action == "remove" {
-            let output = run(&text, &["rm", "-r", "--", &request.path])?;
+            let output = run(
+                &text,
+                &["--literal-pathspecs", "rm", "-r", "--", &request.path],
+            )?;
             use sha2::{Digest, Sha256};
             let prefix = format!(
                 "gitgt.subtree.{:x}",
@@ -386,6 +468,37 @@ pub fn git_nested_action(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn submodule_keys_keep_their_full_section_and_final_value() {
+        let repo = super::super::git_test_repo::TestRepo::new();
+        repo.write(
+            ".gitmodules",
+            r#"[submodule "vendor"]
+    path = vendor-one
+    url = first
+[submodule "vendor.path"]
+    url = replaced
+    branch = next
+    path = vendor-two
+    url = final
+"#,
+        );
+        let list = entries(&repo.root, "submodule", None).unwrap();
+        assert_eq!(list.entries.len(), 2);
+        assert_eq!(list.entries[0].url, "first");
+        assert_eq!(list.entries[1].url, "final");
+        assert_eq!(list.entries[1].branch, "next");
+        let stopped = AtomicBool::new(true);
+        assert_eq!(
+            entries(&repo.root, "submodule", Some(&stopped))
+                .err()
+                .unwrap()
+                .code,
+            "git.readCancelled"
+        );
+    }
+
     #[test]
     fn submodule_list_update_and_clean_removal_use_registered_paths() {
         let child = super::super::git_test_repo::TestRepo::new();
@@ -394,38 +507,55 @@ mod tests {
         let repo = super::super::git_test_repo::TestRepo::new();
         repo.write("file", "one");
         repo.commit("parent");
-        repo.git(&[
-            "-c",
-            "protocol.file.allow=always",
-            "submodule",
-            "add",
-            child.path(),
-            "module",
-        ]);
+        for name in ["module1", "module[1]"] {
+            repo.git(&[
+                "-c",
+                "protocol.file.allow=always",
+                "--literal-pathspecs",
+                "submodule",
+                "add",
+                child.path(),
+                name,
+            ]);
+        }
         let head = repo.commit("register submodule");
         let list = entries(&repo.root, "submodule", None).unwrap();
-        assert_eq!(list.entries.len(), 1);
-        assert!(list.entries[0].initialized);
+        assert_eq!(list.entries.len(), 2);
+        assert!(list.entries.iter().all(|entry| entry.initialized));
         let request = NestedRequest {
             kind: "submodule".into(),
             action: "update".into(),
-            path: "module".into(),
+            path: "module[1]".into(),
             url: child.path().into(),
             branch: String::new(),
             expected_head: head,
             expected_url: Some(child.path().into()),
         };
         mutate(&repo.root, &request).unwrap();
-        std::fs::write(repo.root.join("module/new-file"), "preserve").unwrap();
+        std::fs::write(repo.root.join("module[1]/new-file"), "preserve").unwrap();
         let request = NestedRequest {
             action: "remove".into(),
             ..request
         };
         assert!(mutate(&repo.root, &request).is_err());
-        assert!(repo.root.join("module/new-file").exists());
-        std::fs::remove_file(repo.root.join("module/new-file")).unwrap();
+        assert!(repo.root.join("module[1]/new-file").exists());
+        std::fs::remove_file(repo.root.join("module[1]/new-file")).unwrap();
         mutate(&repo.root, &request).unwrap();
-        assert!(!repo.root.join("module").exists());
+        assert!(!repo.root.join("module[1]").exists());
+        assert!(repo.root.join("module1/file").is_file());
+        let remaining = entries(&repo.root, "submodule", None).unwrap().entries;
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining[0].initialized && remaining[0].path == "module1");
+        repo.git(&["diff", "--quiet", "--", ".gitmodules"]);
+        let local = repo.git(&[
+            "config",
+            "--local",
+            "--name-only",
+            "--get-regexp",
+            "^submodule",
+        ]);
+        assert!(local.contains("submodule.module1.url"));
+        assert!(!local.contains("submodule.module[1]."));
     }
     #[test]
     fn subtree_add_pull_split_push_and_removal_are_local_only() {
@@ -496,6 +626,10 @@ mod tests {
         };
         mutate(&repo.root, &request).unwrap();
         assert!(!repo.root.join("vendor/child").exists());
+        assert!(entries(&repo.root, "subtree", None)
+            .unwrap()
+            .entries
+            .is_empty());
         std::fs::remove_dir_all(remote).unwrap();
     }
     #[test]

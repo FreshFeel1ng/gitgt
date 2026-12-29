@@ -90,7 +90,11 @@ export function bindTaskModels(
         new Option(inherit, ''),
         ...installed.map((item) => new Option(item.name, item.id)),
       )
-      if (!available && override.agent) agent.add(new Option(override.agent, override.agent))
+      if (!available && override.agent) {
+        const unavailable = new Option(override.agent, override.agent)
+        unavailable.disabled = true
+        agent.add(unavailable)
+      }
       agent.value = override.agent ?? ''
       agent.disabled = !installed.length
       const settings = { ...ai, ...route }

@@ -92,42 +92,40 @@ struct TaskExitEvent {
 // Preserve UTF-8 characters split between pipe reads; only genuinely invalid bytes are replaced.
 fn read_output(mut reader: impl Read, mut emit: impl FnMut(String)) {
     let mut buf = [0u8; 8192];
-    let mut pending = Vec::new();
+    let mut pending = 0;
     loop {
-        match reader.read(&mut buf) {
+        let end = match reader.read(&mut buf[pending..]) {
             Ok(0) => break,
-            Ok(size) => pending.extend_from_slice(&buf[..size]),
+            Ok(size) => pending + size,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => break,
-        }
-        loop {
-            match std::str::from_utf8(&pending) {
-                Ok(text) => {
-                    if !text.is_empty() {
-                        emit(text.to_owned());
-                    }
-                    pending.clear();
-                    break;
-                }
-                Err(error) => {
-                    let valid = error.valid_up_to();
-                    if valid > 0 {
-                        emit(String::from_utf8_lossy(&pending[..valid]).into_owned());
-                        pending.drain(..valid);
-                    }
-                    match error.error_len() {
-                        Some(size) => {
-                            emit("\u{fffd}".into());
-                            pending.drain(..size);
-                        }
-                        None => break,
-                    }
-                }
+        };
+        // A legacy encoding can produce thousands of invalid bytes in one read.
+        // Emit one event per block, retaining only an incomplete final character.
+        let mut text = String::with_capacity(end);
+        pending = 0;
+        let mut chunks = buf[..end].utf8_chunks().peekable();
+        while let Some(chunk) = chunks.next() {
+            text.push_str(chunk.valid());
+            let invalid = chunk.invalid();
+            if invalid.is_empty() {
+                break;
             }
+            if chunks.peek().is_none()
+                && std::str::from_utf8(invalid).is_err_and(|error| error.error_len().is_none())
+            {
+                pending = invalid.len();
+                break;
+            }
+            text.push(char::REPLACEMENT_CHARACTER);
         }
+        if !text.is_empty() {
+            emit(text);
+        }
+        buf.copy_within(end - pending..end, 0);
     }
-    if !pending.is_empty() {
-        emit(String::from_utf8_lossy(&pending).into_owned());
+    if pending > 0 {
+        emit(char::REPLACEMENT_CHARACTER.to_string());
     }
 }
 
@@ -417,4 +415,31 @@ pub fn task_stop(window: tauri::Window, state: State<'_, AppState>, id: String) 
         task.stop();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_output_batches_invalid_bytes_and_keeps_split_characters() {
+        let bytes = [
+            b"ok\xff\xe2\x82!".as_slice(),
+            "中文🙂".as_bytes(),
+            b"\xe2\x82",
+        ]
+        .concat();
+        for split in 0..=bytes.len() {
+            let (left, right) = bytes.split_at(split);
+            let mut events = Vec::new();
+            read_output(left.chain(right), |text| events.push(text));
+            assert_eq!(events.concat(), String::from_utf8_lossy(&bytes));
+            assert!(events.len() <= 3);
+        }
+        let invalid = [0xff; 8192];
+        let mut events = Vec::new();
+        read_output(invalid.as_slice(), |text| events.push(text));
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0], String::from_utf8_lossy(&invalid));
+    }
 }

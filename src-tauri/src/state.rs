@@ -389,6 +389,16 @@ pub fn resolve_in_root(root: &Path, rel: &str) -> AppResult<PathBuf> {
     Ok(out)
 }
 pub fn assert_inside(root: &Path, path: &Path) -> AppResult<()> {
+    check_ancestor(root, path, false)
+}
+
+/// A historical directory may be a file today. Validate that file's canonical
+/// location just like the nearest existing parent of a deleted path.
+pub fn assert_preview_inside(root: &Path, path: &Path) -> AppResult<()> {
+    check_ancestor(root, path, true)
+}
+
+fn check_ancestor(root: &Path, path: &Path, historical: bool) -> AppResult<()> {
     let root = paths::canon(root)?;
     let mut probe = path;
     loop {
@@ -404,10 +414,28 @@ pub fn assert_inside(root: &Path, path: &Path) -> AppResult<()> {
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if historical && e.kind() == std::io::ErrorKind::NotADirectory => {}
             Err(e) => return Err(e.into()),
         }
         probe = probe
             .parent()
             .ok_or_else(|| AppError::c("path.invalidEmpty"))?;
+    }
+}
+
+#[test]
+fn historical_previews_validate_replaced_ancestors_without_changing_write_checks() {
+    let repo = crate::commands::git_test_repo::TestRepo::new();
+    let root = &repo.root;
+    repo.write("replaced", "now a file");
+    for suffix in ["file", "nested/image.png"] {
+        let path = root.join("replaced").join(suffix);
+        assert_preview_inside(root, &path).unwrap();
+        // Windows can report a missing path for the same layout.
+        if paths::canon(&path).unwrap_err().kind() == std::io::ErrorKind::NotADirectory {
+            assert!(assert_inside(root, &path).is_err());
+        }
+        assert_preview_inside(root, &root.join("deleted").join(suffix)).unwrap();
+        assert!(assert_preview_inside(root, &root.parent().unwrap().join(suffix)).is_err());
     }
 }

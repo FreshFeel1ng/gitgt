@@ -6,6 +6,16 @@ All production budgets live in `app.config.json`; the limits are 60 KiB for init
 
 File status, commit history, file history and Stash compare images directly. The separate conflict read still runs when required. File history and Stash share one cancellable revision preview. Tree nodes allocate child maps only for directories. Ordinary file selection skips the list traversal needed for Shift ranges.
 
+Batch file toggles use a set of selected paths. AI context selection retains at most 256 paths
+in display order and checks explicit selections against current status, including omitted entries.
+The draft digest stops collecting once the distinct path limit is exceeded. Model menus reuse
+options across stream updates. Operation summaries format only visible rows, up to 40 for status
+and branches or 10 for history.
+
+File history streams the pinned log up to the requested page plus one matching record, retaining
+at most 101 entries and respecting the output budget. Deep pages revisit earlier records to keep
+the rename chain. Reads are cancellable and use the existing deadline.
+
 Closed Git pickers skip option construction. Project and select navigation update only the old and new active rows. Tooltip hit testing reads text only for clipped labels or candidate icon buttons.
 
 MeiMei loads only the current locale’s phrase bank on demand. Download progress reuses the updater’s existing progress events and does not start a timer or reload the character. The AI dialog caches theme colors across stream frames. Agent discovery, context collection and
@@ -155,6 +165,11 @@ against stale refs followed by a second request against fresh refs. A changed br
 requests that refresh; unchanged refs use one fallback so tag-only Fetch changes remain visible.
 
 ## Shell resources
+
+Error records append under the existing write lock. Rotation reads just the tail that can fit in
+the 2 MiB log, discarding a partial first record. Push target options are built on demand.
+Nested module configuration is read in one bounded command. Task output batches invalid UTF-8
+without splitting valid multibyte sequences across events.
 
 - Official window/updater bridges load on demand. Updates register only when configured for releases; the automatic-check preference defaults on. One webview owns update checks and the single package resource per app process; the five-minute automatic-check cooldown is shared by every window. Checks run asynchronously on each enabled launch and when the global Settings page opens, with no recurring polling timer. Update state refreshes the footer and About page without rebuilding the active repository view or settings form.
 - Update checks have a 15-second deadline; explicit downloads override it with five minutes. Download

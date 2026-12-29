@@ -22,20 +22,21 @@ export function cleanGenerated(root) {
   const target = resolve(native, 'target')
   if (!directory(native) || !directory(target)) return removed
 
-  // Cargo's default and target-triple layouts, with the separate development target root.
-  for (const buildRoot of [target, resolve(target, 'development')]) {
-    if (!directory(buildRoot)) continue
+  // Only supported Cargo targets may own platform bundles under this checkout.
+  const nativeTarget =
+    /^(?:(?:universal|aarch64|x86_64)-apple-darwin|(?:aarch64|x86_64|i686)-pc-windows-(?:msvc|gnu|gnullvm))$/
+  const removeBundles = (base) => {
     for (const profile of ['debug', 'release']) {
-      const output = resolve(buildRoot, profile)
+      const output = resolve(base, profile)
       if (directory(output)) remove(resolve(output, 'bundle'))
     }
+  }
+  for (const buildRoot of [target, resolve(target, 'development')]) {
+    if (!directory(buildRoot)) continue
+    removeBundles(buildRoot)
     for (const entry of readdirSync(buildRoot, { withFileTypes: true })) {
-      if (!entry.isDirectory() || ['debug', 'release', 'development'].includes(entry.name)) continue
-      const triple = resolve(buildRoot, entry.name)
-      for (const profile of ['debug', 'release']) {
-        const output = resolve(triple, profile)
-        if (directory(output)) remove(resolve(output, 'bundle'))
-      }
+      if (entry.isDirectory() && nativeTarget.test(entry.name))
+        removeBundles(resolve(buildRoot, entry.name))
     }
   }
   return removed

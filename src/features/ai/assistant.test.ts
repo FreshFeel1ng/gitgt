@@ -8,7 +8,7 @@ import { useSettings } from '../git/store/settings'
 import { useWorkspace } from '../git/store/workspace'
 import { aiApi } from './api'
 import { executeAssistant } from './assistant'
-import { parsePlan } from './assistant-plan'
+import { label, parsePlan } from './assistant-plan'
 import { aiForegroundActive } from './entry'
 import { normalizeAi } from './preferences'
 
@@ -180,6 +180,27 @@ it('keeps repository reads local after planning and does nothing while disabled'
   useSettings.setState({ ai: normalizeAi({ enabled: true, agent: 'codex' }) })
   await expect(execute()).rejects.toThrow()
   expect(run).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['staged', 38, 38],
+  ['staged', 500, 38],
+  ['status', 500, 37],
+] as const)('formats only visible %s rows out of %i files', async (action, size, visible) => {
+  const { execute, ui, current } = setup([action])
+  const read = vi.fn((i: number) => 'file-' + i)
+  current.staged = Array.from({ length: size }, (_, i) => ({
+    status: 'M',
+    get path() {
+      return read(i)
+    },
+  }))
+  await execute()
+  const lines = String(ui.result.mock.calls[0][1]).split('\n')
+  expect(lines[39 - visible]).toContain('(' + size + ')')
+  expect(lines[39]).toBe('M file-' + (visible - 1))
+  expect(lines[40]).toBe(size > visible ? label('仅显示部分结果') : undefined)
+  expect(read).toHaveBeenCalledTimes(visible)
 })
 
 it('cancels an unconfirmed plan when the panel closes and never treats model text as approval', async () => {

@@ -3,20 +3,14 @@ import { readFileSync, writeFileSync, renameSync } from 'node:fs'
 import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { validVersion } from './versions.mjs'
+import { developmentIdentity } from './build-profile.mjs'
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export function validateConfig(config) {
   if (typeof config.name !== 'string' || !/^[A-Za-z][A-Za-z0-9 -]{0,47}$/.test(config.name))
     throw new Error('name: use a short ASCII product name')
   if (!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/.test(config.identifier))
     throw new Error('identifier: expected a reverse-DNS identifier')
-  if (
-    config.development &&
-    (!/^[A-Za-z][A-Za-z0-9 -]{0,47}$/.test(config.development.name) ||
-      !/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*){2,}$/.test(config.development.identifier) ||
-      config.development.identifier === config.identifier ||
-      config.development.name === config.name)
-  )
-    throw new Error('development: use a distinct valid name and identifier')
+  if (config.development) developmentIdentity(config)
   if (!validVersion(config.version)) throw new Error('version: expected a semantic version')
   if (config.repository && !/^[\w.-]+\/[\w.-]+$/.test(config.repository))
     throw new Error('repository: expected owner/repo')

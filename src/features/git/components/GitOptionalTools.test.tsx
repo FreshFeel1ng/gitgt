@@ -221,10 +221,28 @@ it('previews an old file revision at its historical name and cancels reads on cl
     expect(compare.mock.calls[0].slice(2, 6)).toEqual([image.path, image.sha, null, null])
     expect(detail).toHaveBeenCalledWith('/fixture', expect.any(String), image.sha)
     expect(diff).toHaveBeenCalledOnce()
+    diff.mockRejectedValueOnce({ code: 'git.readCancelled' })
+    await act(async () =>
+      view.host.querySelector<HTMLElement>(`[title="${entry.subject}"]`)!.click(),
+    )
+    expect(view.host.textContent).not.toContain(t('diff.loading'))
+    const retry = [...view.host.querySelectorAll('button')].find(
+      (button) => button.textContent === t('common.retry'),
+    )!
+    await act(async () => retry.click())
+    expect(diff).toHaveBeenCalledTimes(3)
+    expect(diff.mock.calls[2].slice(2)).toEqual([entry.sha, entry.parents[0], entry.path])
+    expect(view.host.textContent).not.toContain(t('common.retry'))
+    expect(history).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith(compare.mock.calls[0][1])
+    await act(async () =>
+      view.host.querySelector<HTMLElement>(`[title="${image.subject}"]`)!.click(),
+    )
+    expect(compare).toHaveBeenCalledTimes(2)
   } finally {
     await view.close()
   }
   expect(cancel).toHaveBeenCalledWith(expect.stringMatching(/^file-diff:/))
   expect(cancel).toHaveBeenCalledWith(expect.stringMatching(/^file-history-detail:/))
-  expect(cancel).toHaveBeenCalledWith(compare.mock.calls[0][1])
+  expect(cancel).toHaveBeenCalledWith(compare.mock.calls[1][1])
 })

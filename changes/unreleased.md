@@ -1,5 +1,16 @@
 # Unreleased
 
+- Add Antigravity CLI support through `agy acp`. GitGT uses the CLI’s existing sign-in and lists models reported over ACP. Custom providers are unavailable for this Agent.
+- Use the same executable search order and child PATH for Agent detection and requests. Respect explicit CLI paths.
+- Align the Codex default and reasoning levels with the signed-in ChatGPT catalog. Keep explicit choices and explain unavailable models. Closing conversation search restores retained messages.
+- Separate Dev caches and backup names from production. Restrict Dev cleanup and Windows installer cleanup to identified targets. Append local error logs without rereading the full file.
+- Resolve same-name branches and tags, handle literal paths in conflicts and nested repositories, and avoid stalls on large Git configurations. Recheck background Fetch preferences and discard late view updates. Load Push options on demand.
+
+- Restrict batch file actions to selected paths matching the current section and filter. Double-clicking retained history results while a search loads still locates the selected commit.
+- Follow renames across file history pages and keep single-file previews separate from same-name directories. Retry failed text previews in file history and Stash.
+- Use the same configured remote for single-remote Fetch previews and execution, including remote names with slashes.
+- Show Agent detection results while models load. Cancel waiting turns when closing a project or window or disabling AI. Reduce repeated work for file lists, model menus and operation summaries.
+
 - Fix Copy commit message only on macOS when loading the full commit message would outlast the clipboard activation window.
 - Hover over ↑ or ↓ in the sidebar to preview commits unique to the local branch or its upstream. Select one to locate it in history without fetching or switching branches.
 - Select two commits with Command or Ctrl and right-click to compare them. The same read-only view compares branches, tags and the working tree. Swap sides, refresh or inspect commits unique to either revision.

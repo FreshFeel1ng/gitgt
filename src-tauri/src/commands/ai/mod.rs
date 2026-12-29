@@ -111,10 +111,17 @@ fn redact_evidence(value: &str) -> (String, bool) {
 
 // Classify sensitive diagnostics without returning arbitrary fragments or credential values.
 fn agent_error(value: &str) -> AppError {
-    let sanitized = redact(value);
     let lower = value.to_ascii_lowercase();
+    if lower.contains("model_not_in_accessible_catalog")
+        || lower.contains("model_not_found")
+        || lower.contains("model is not supported when using codex")
+    {
+        return AppError::c("ai.modelUnavailable");
+    }
+    let sanitized = redact(value);
     let credential_error = lower.contains("environment variable")
         || lower.contains("authentication failed")
+        || lower.contains("authentication required")
         || lower.contains("unauthorized");
     if !credential_error && !sanitized.contains("[Sensitive ") {
         return AppError::new(sanitized);
@@ -210,6 +217,7 @@ pub struct Conversation {
     usage: Vec<UsageDay>,
     summary_entries: Vec<SummaryEntry>,
     selection: Option<Route>,
+    context_route: Option<Route>,
     context: Option<protocol::ContextUsage>,
     compacted_at: u64,
     behaviors: Vec<Behavior>,
@@ -221,10 +229,12 @@ pub struct Conversation {
 
 // Only send the display state back with the completed turn, never the native session.
 #[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryView {
     messages: Vec<Message>,
     usage: Vec<UsageDay>,
     selection: Option<Route>,
+    context_route: Option<Route>,
     context: Option<protocol::ContextUsage>,
 }
 
@@ -234,6 +244,7 @@ impl From<Conversation> for HistoryView {
             messages: history.messages,
             usage: history.usage,
             selection: history.selection,
+            context_route: history.context_route,
             context: history.context,
         }
     }
@@ -282,10 +293,12 @@ fn excerpt(text: &str, limit: usize) -> String {
         return text.to_owned();
     }
     const MARKER: &str = "\n[… abbreviated …]\n";
-    let remaining = limit.saturating_sub(MARKER.len());
-    let start = text.floor_char_boundary(remaining * 2 / 3);
-    let end = text.ceil_char_boundary(text.len() - remaining / 3);
-    format!("{}{}{}", &text[..start], MARKER, &text[end..])
+    let Some(remaining) = limit.checked_sub(MARKER.len()) else {
+        return crate::text::prefix(text, limit).into();
+    };
+    let head = crate::text::prefix(text, remaining * 2 / 3);
+    let tail = crate::text::suffix(text, remaining / 3);
+    format!("{head}{MARKER}{tail}")
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -297,7 +310,7 @@ struct SummaryEntry {
 impl Conversation {
     fn prune(&mut self, age: u64) -> bool {
         let cutoff = now().saturating_sub(age);
-        let had_session = !self.session.is_empty();
+        let session_was_empty = self.session.is_empty();
         let previous = (
             self.messages.len(),
             self.summary_entries.len(),
@@ -310,7 +323,7 @@ impl Conversation {
         if previous.0 != self.messages.len()
             || previous.1 != self.summary_entries.len()
             || previous.3 != self.behaviors.len()
-            || (had_session && self.session_context_floor < cutoff)
+            || (!session_was_empty && self.session_context_floor < cutoff)
         {
             self.session.clear();
             self.context = None;
@@ -334,7 +347,7 @@ impl Conversation {
             self.session.clear();
             self.context = None;
         }
-        had_session != !self.session.is_empty()
+        session_was_empty != self.session.is_empty()
             || previous
                 != (
                     self.messages.len(),
@@ -636,6 +649,10 @@ fn select_provider(
     if route.provider.is_empty() {
         return Ok(None);
     }
+    // Reject incompatible saved and temporary routes before reading any provider credentials.
+    if !matches!(route.agent.as_str(), "codex" | "claude" | "opencode") {
+        return Err(AppError::c("ai.providerUnsupported"));
+    }
     if let Some(provider) = temporary {
         if provider.id != route.provider || !provider.supports_agent(&route.agent) {
             return Err(AppError::new("Selected model provider is unavailable."));
@@ -709,6 +726,7 @@ pub(crate) fn status_available(ai: &Value) -> bool {
 #[tauri::command]
 pub async fn ai_detect(app: AppHandle) -> AppResult<Vec<AgentInfo>> {
     enabled(&app)?;
+    protocol::invalidate_codex_models();
     let agents = tauri::async_runtime::spawn_blocking(providers::discover)
         .await
         .map_err(|_| AppError::new("Agent discovery failed."))?;
@@ -730,13 +748,7 @@ pub async fn ai_models(app: AppHandle, route: Route) -> AppResult<Value> {
     let (catalog, config) =
         tauri::async_runtime::spawn_blocking(move || -> AppResult<(Value, Option<Value>)> {
             match route.agent.as_str() {
-                "codex" => {
-                    let catalog =
-                        providers::model_catalog(&route).unwrap_or_else(|_| serde_json::json!([]));
-                    let config =
-                        protocol::codex_config(&app, &route, &scratch(&app, "model-catalog")?).ok();
-                    Ok((catalog, config))
-                }
+                "codex" => protocol::codex_models(&app, &route, &scratch(&app, "model-catalog")?),
                 "claude" => Ok((providers::model_catalog(&route)?, None)),
                 _ => Ok((
                     protocol::acp_models(&app, &route, &scratch(&app, "model-catalog")?)?,
@@ -810,12 +822,12 @@ pub fn ai_history(
     state: State<'_, AppState>,
     window: Window,
     root: String,
-) -> AppResult<Conversation> {
+) -> AppResult<HistoryView> {
     let age = history_age_ms(&enabled(&app)?);
     let root = state.authorize_window(window.label(), &root)?;
     let lock = history_lock(&root);
     let _lock = lock.lock();
-    load(&app, &root, age)
+    load(&app, &root, age).map(Into::into)
 }
 #[tauri::command(async)]
 pub fn ai_record_behavior(
@@ -843,7 +855,7 @@ pub fn ai_compact(
     state: State<'_, AppState>,
     window: Window,
     root: String,
-) -> AppResult<Conversation> {
+) -> AppResult<HistoryView> {
     let age = history_age_ms(&enabled(&app)?);
     let root = state.authorize_window(window.label(), &root)?;
     let _job = ActiveJob::new(
@@ -860,7 +872,7 @@ pub fn ai_compact(
     save(&app, &root, &mut history, age)?;
     drop(_lock);
     let _ = app.emit("gitgt:ai-history", root.to_string_lossy().to_string());
-    Ok(history)
+    Ok(history.into())
 }
 #[tauri::command(async)]
 pub fn ai_clear(
@@ -1299,6 +1311,7 @@ fn execute_request(
                 history.observed_behavior = behavior_cursor;
                 history.context_fingerprint = context_fingerprint;
                 history.selection = (!request.inherit_chat).then(|| request.route.clone());
+                history.context_route = Some(request.route.clone());
                 history.context = result.context.clone().or_else(|| {
                     Some(protocol::ContextUsage {
                         used: if resumed && !result.recovered {
@@ -1335,9 +1348,26 @@ fn execute_request(
 mod tests {
     use super::*;
     #[test]
+    fn unavailable_models_do_not_dump_backend_json_or_retry_a_session() {
+        for message in [
+            r#"{"error":{"code":"model_not_found","message":"invalid"}}"#,
+            r#"{"error":{"subreason":"model_not_in_accessible_catalog"}}"#,
+            "The 'stale' model is not supported when using Codex with a ChatGPT account.",
+        ] {
+            let error = agent_error(message);
+            assert_eq!(error.code, "ai.modelUnavailable");
+            assert!(error.params.is_empty());
+            assert!(!protocol::recoverable_session_error(&error.to_string()));
+        }
+    }
+    #[test]
     fn completed_turn_exposes_only_display_history() {
         let history = Conversation {
             session: "native-session".into(),
+            context_route: Some(Route {
+                model: "inherited".into(),
+                ..Default::default()
+            }),
             context_fingerprint: "private-fingerprint".into(),
             messages: vec![Message {
                 role: "assistant".into(),
@@ -1349,8 +1379,10 @@ mod tests {
         };
         let view = serde_json::to_value(HistoryView::from(history)).unwrap();
         assert_eq!(view["messages"][0]["text"], "reply");
-        assert_eq!(view.as_object().unwrap().len(), 4);
-        for field in ["messages", "usage", "selection", "context"] {
+        assert_eq!(view.as_object().unwrap().len(), 5);
+        assert!(view["selection"].is_null());
+        assert_eq!(view["contextRoute"]["model"], "inherited");
+        for field in ["messages", "usage", "selection", "context", "contextRoute"] {
             assert!(view.get(field).is_some());
         }
     }
@@ -1399,6 +1431,29 @@ mod tests {
             agent_error("model unavailable").params["message"],
             "model unavailable"
         );
+    }
+
+    #[test]
+    fn antigravity_uses_only_the_native_account() {
+        let mut route = Route {
+            agent: "antigravity".into(),
+            ..Default::default()
+        };
+        let saved = serde_json::json!({"id":"relay","agent":"antigravity","baseUrl":"https://example.invalid","models":[]});
+        let settings = serde_json::json!({"agent":"antigravity","providers":[saved]});
+        assert!(validate_route(&settings, &route, false).is_ok());
+        assert!(select_provider(&settings, &route, None).unwrap().is_none());
+        route.provider = "relay".into();
+        let provider: Provider = serde_json::from_value(saved).unwrap();
+        for draft in [None, Some(&provider)] {
+            assert_eq!(
+                select_provider(&settings, &route, draft)
+                    .err()
+                    .unwrap()
+                    .code,
+                "ai.providerUnsupported"
+            );
+        }
     }
 
     #[test]
@@ -1619,6 +1674,20 @@ mod tests {
         assert!(history.prune(3 * DAY_MS));
         assert!(history.session.is_empty());
         assert!(history.behaviors.iter().all(|entry| entry.at != 0));
+    }
+
+    #[test]
+    fn abbreviated_history_including_the_marker_respects_its_byte_budget() {
+        let text = "起始😀".repeat(16) + "末尾";
+        for limit in 0..=text.len() + 1 {
+            let clipped = excerpt(&text, limit);
+            assert!(clipped.len() <= limit);
+            if limit >= text.len() {
+                assert_eq!(clipped, text);
+            } else if limit >= 50 {
+                assert!(clipped.starts_with("起始") && clipped.ends_with("末尾"));
+            }
+        }
     }
 
     #[test]

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeSet, HashSet},
     io::Read,
     path::Path,
     sync::{
@@ -161,13 +162,8 @@ fn sensitive_path(path: &str) -> bool {
 
 fn add_text(target: &mut String, text: &str, limit: usize) -> bool {
     let remaining = limit.saturating_sub(target.len());
-    if text.len() <= remaining {
-        target.push_str(text);
-        false
-    } else {
-        target.push_str(&text[..text.floor_char_boundary(remaining)]);
-        true
-    }
+    target.push_str(crate::text::prefix(text, remaining));
+    text.len() > remaining
 }
 
 fn package_context(bytes: &[u8]) -> String {
@@ -337,8 +333,7 @@ fn draft_fingerprint(
         .chain(&status.changes)
         .chain(&status.untracked)
         .flat_map(|file| std::iter::once(file.path.as_str()).chain(file.original_path.as_deref()))
-        .filter(|path| !sensitive_path(path))
-        .collect::<std::collections::BTreeSet<_>>();
+        .filter(|path| !sensitive_path(path));
     working_digest(root, status, paths, cancel)
 }
 
@@ -354,8 +349,7 @@ fn assistant_guard(
         .iter()
         .chain(&status.untracked)
         .chain(&status.conflicts)
-        .map(|file| file.path.as_str())
-        .collect();
+        .map(|file| file.path.as_str());
     let work = working_digest(root, status, paths, cancel)?
         .ok_or_else(|| AppError::c("ai.targetChanged"))?;
     let mut hash = Sha256::new();
@@ -381,14 +375,18 @@ fn assistant_guard(
     Ok(context)
 }
 
-fn working_digest(
+fn working_digest<'a>(
     root: &Path,
     status: &git::GitStatus,
-    paths: std::collections::BTreeSet<&str>,
+    paths: impl Iterator<Item = &'a str>,
     cancel: Option<&AtomicBool>,
 ) -> AppResult<Option<String>> {
-    if paths.len() > PATH_LIMIT {
-        return Ok(None);
+    let mut unique = BTreeSet::new();
+    for path in paths {
+        unique.insert(path);
+        if unique.len() > PATH_LIMIT {
+            return Ok(None);
+        }
     }
     let mut digest = Sha256::new();
     digest.update(status.head.as_bytes());
@@ -396,7 +394,7 @@ fn working_digest(
     digest.update(status.branch.as_bytes());
     let mut remaining = 32 * 1024 * 1024;
     let mut buffer = [0; 8192];
-    for path in paths {
+    for path in unique {
         if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
             return Err(AppError::c("git.readCancelled"));
         }
@@ -453,8 +451,7 @@ fn validate_path(root: &Path, path: &str) -> AppResult<()> {
         return Err(AppError::c("git.invalidQuery"));
     }
     let target = state::resolve_in_root(root, path)?;
-    state::assert_inside(root, &target)?;
-    Ok(())
+    state::assert_preview_inside(root, &target)
 }
 
 // Enumerate names before requesting patch text, so sensitive paths never enter the prompt.
@@ -573,6 +570,57 @@ fn project_header(root: &Path, status: &git::GitStatus) -> String {
         status.staged.len(), status.changes.len(), status.untracked.len(), status.conflicts.len())
 }
 
+fn missing_paths<'a, 'b>(
+    requested: impl Iterator<Item = &'a str>,
+    files: impl IntoIterator<Item = &'b git::GitFile>,
+) -> HashSet<&'a str> {
+    let mut missing: HashSet<_> = requested.collect();
+    for file in files {
+        missing.remove(file.path.as_str());
+        if missing.is_empty() {
+            break;
+        }
+    }
+    missing
+}
+
+/// Keep Git's order for whole sections and the user's order for explicit selections.
+/// Validate the entire selection, even when only its first page fits in the prompt.
+fn task_paths<'a>(status: &'a git::GitStatus, scope: &'a Scope) -> AppResult<(Vec<&'a str>, bool)> {
+    let sections: &[&[git::GitFile]] = match scope.kind.as_str() {
+        "staged" => &[&status.staged],
+        "changes" => &[&status.changes, &status.untracked, &status.conflicts],
+        "conflict" => &[&status.conflicts],
+        "chat" | "error" | "action" | "commit" => &[],
+        _ => return Err(AppError::c("git.invalidQuery")),
+    };
+    let files = sections.iter().flat_map(|section| section.iter());
+    if scope.paths.is_empty() {
+        let count = sections.iter().map(|section| section.len()).sum::<usize>();
+        return Ok((
+            files
+                .take(PATH_LIMIT)
+                .map(|file| file.path.as_str())
+                .collect(),
+            count > PATH_LIMIT,
+        ));
+    }
+    if scope.kind != "commit"
+        && !missing_paths(scope.paths.iter().map(String::as_str), files).is_empty()
+    {
+        return Err(AppError::c("git.graphChanged"));
+    }
+    Ok((
+        scope
+            .paths
+            .iter()
+            .take(PATH_LIMIT)
+            .map(String::as_str)
+            .collect(),
+        scope.paths.len() > PATH_LIMIT,
+    ))
+}
+
 fn collect_single(
     app: &AppHandle,
     root: &Path,
@@ -590,47 +638,10 @@ fn collect_single(
     } else {
         String::new()
     };
-    let mut paths = scope.paths.clone();
-    let allowed_paths = match scope.kind.as_str() {
-        "staged" => Some(
-            status
-                .staged
-                .iter()
-                .map(|file| file.path.clone())
-                .collect::<Vec<_>>(),
-        ),
-        "changes" => Some(
-            status
-                .changes
-                .iter()
-                .chain(&status.untracked)
-                .chain(&status.conflicts)
-                .map(|file| file.path.clone())
-                .collect(),
-        ),
-        "conflict" => Some(
-            status
-                .conflicts
-                .iter()
-                .map(|file| file.path.clone())
-                .collect(),
-        ),
-        "chat" | "error" | "action" => Some(Vec::new()),
-        "commit" => None,
-        _ => return Err(AppError::c("git.invalidQuery")),
-    };
-    if let Some(allowed) = &allowed_paths {
-        if paths.is_empty() {
-            paths = allowed.clone();
-        } else if paths.iter().any(|path| !allowed.contains(path)) {
-            return Err(AppError::c("git.graphChanged"));
-        }
-    }
-    let mut truncated = paths.len() > PATH_LIMIT;
+    let (paths, mut truncated) = task_paths(status, scope)?;
     let mut omitted = false;
     let mut cacheable = !truncated;
     let mut identity = Sha256::new();
-    paths.truncate(PATH_LIMIT);
     for path in &paths {
         validate_path(root, path)?;
         truncated |= add_text(&mut summary, &format!("{path}\n"), SUMMARY_LIMIT);
@@ -689,17 +700,15 @@ fn collect_single(
         let mut stats = patch_args.clone();
         stats.push("--stat".into());
         stats.push("--".into());
-        stats.extend(paths.iter().cloned());
+        stats.extend(paths.iter().map(|s| (*s).to_owned()));
         let refs: Vec<_> = stats.iter().map(String::as_str).collect();
         if let Ok(stat) = git_text(&root_text, &refs, SUMMARY_LIMIT, cancel) {
             truncated |= add_text(&mut summary, &stat, SUMMARY_LIMIT);
         }
-        let safe_paths: Vec<_> = paths
-            .iter()
-            .filter(|path| !sensitive_path(path))
-            .cloned()
-            .collect();
-        if safe_paths.len() != paths.len() {
+        let all_paths = paths.len();
+        let mut safe_paths = paths;
+        safe_paths.retain(|path| !sensitive_path(path));
+        if safe_paths.len() != all_paths {
             omitted = true;
             add_text(
                 &mut summary,
@@ -708,9 +717,9 @@ fn collect_single(
             );
         }
         patch_args.push("--".into());
-        patch_args.extend(safe_paths.iter().cloned());
+        patch_args.extend(safe_paths.iter().map(|s| (*s).to_owned()));
         // Exclude known credential files even in whole-branch/history scopes.
-        if paths.is_empty() {
+        if all_paths == 0 {
             let (selected, incomplete) = changed_paths(&root_text, &patch_args, cancel)?;
             truncated |= incomplete;
             cacheable &= !truncated;
@@ -719,7 +728,7 @@ fn collect_single(
                 return finish(summary, full, truncated);
             }
         }
-        if paths.is_empty() || !safe_paths.is_empty() {
+        if all_paths == 0 || !safe_paths.is_empty() {
             let (diff, digest, clipped) = diff_snapshot(&root_text, &patch_args, cancel)?;
             identity.update(digest);
             truncated |= clipped;
@@ -728,9 +737,14 @@ fn collect_single(
             truncated |= add_text(&mut full, &diff, FULL_LIMIT);
         }
         if scope.kind == "changes" || scope.kind == "conflict" {
-            for path in safe_paths.iter().filter(|path| {
-                scope.kind == "conflict" || status.untracked.iter().any(|file| &file.path == *path)
-            }) {
+            if scope.kind == "changes" {
+                let tracked = missing_paths(safe_paths.iter().copied(), &status.untracked);
+                safe_paths.retain(|path| !tracked.contains(path));
+            }
+            for path in safe_paths {
+                if cancel.is_some_and(|flag| flag.load(Ordering::Acquire)) {
+                    return Err(AppError::c("git.readCancelled"));
+                }
                 let target = state::resolve_in_root(root, path)?;
                 if std::fs::symlink_metadata(&target)
                     .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
@@ -1034,6 +1048,47 @@ mod tests {
             None
         )
         .is_err());
+    }
+
+    #[test]
+    fn task_paths_bound_whole_sections_and_validate_even_the_omitted_tail() {
+        let repo = crate::commands::git_test_repo::TestRepo::new();
+        let mut status = git::read_status(&repo.root).unwrap();
+        let file = |index: usize| git::GitFile {
+            path: format!("file-{index}"),
+            original_path: None,
+            status: "M".into(),
+        };
+        status.changes.push(file(0));
+        status.untracked = (1..PATH_LIMIT).map(file).collect();
+        let mut scope = Scope {
+            kind: "changes".into(),
+            ..Scope::default()
+        };
+        assert!(!task_paths(&status, &scope).unwrap().1);
+        status.conflicts.push(file(PATH_LIMIT));
+        let (all, truncated) = task_paths(&status, &scope).unwrap();
+        assert!(truncated);
+        assert_eq!(all.len(), PATH_LIMIT);
+        assert_eq!(all[0], "file-0");
+        assert_eq!(
+            missing_paths(all.into_iter(), &status.untracked),
+            HashSet::from(["file-0"])
+        );
+        scope.paths = (0..=PATH_LIMIT)
+            .rev()
+            .map(|index| file(index).path)
+            .collect();
+        let (selected, truncated) = task_paths(&status, &scope).unwrap();
+        assert!(truncated);
+        assert_eq!(selected, scope.paths[..PATH_LIMIT]);
+        status.changes.clear();
+        assert_eq!(
+            task_paths(&status, &scope).unwrap_err().code,
+            "git.graphChanged"
+        );
+        scope.kind = "commit".into();
+        assert!(task_paths(&status, &scope).is_ok());
     }
 
     #[test]

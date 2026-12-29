@@ -183,7 +183,7 @@ fn plan(root: &Path) -> AppResult<Option<Plan>> {
 pub(super) fn info(root: &Path, cancel: Option<&AtomicBool>) -> AppResult<Info> {
     let branches: Vec<String> = query(
         root,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
+        &["for-each-ref", "--format=%(refname:lstrip=2)", "refs/heads"],
         cancel,
     )?
     .lines()
@@ -192,12 +192,7 @@ pub(super) fn info(root: &Path, cancel: Option<&AtomicBool>) -> AppResult<Info> 
     .collect();
     let production = value(root, "gitflow.branch.master", cancel)?;
     let development = value(root, "gitflow.branch.develop", cancel)?;
-    let current = query(
-        root,
-        &["symbolic-ref", "--quiet", "--short", "HEAD"],
-        cancel,
-    )
-    .unwrap_or_default();
+    let current = super::git::attached_branch(&root.to_string_lossy(), cancel)?.unwrap_or_default();
     let config = Config {
         production: production.clone().unwrap_or_else(|| {
             if branches.iter().any(|branch| branch == "master") {
@@ -502,6 +497,11 @@ mod tests {
         let repo = super::super::git_test_repo::TestRepo::new();
         repo.write("base", "base\n");
         repo.commit("Base");
+        repo.git(&["tag", "main"]);
+        let branches = info(&repo.root, None).unwrap();
+        assert_eq!(branches.current, "main");
+        assert_eq!(branches.branches, ["main"]);
+        repo.git(&["tag", "-d", "main"]);
         initialize(&repo.root, config()).unwrap();
         start(&repo.root, "feature", "one").unwrap();
         repo.write("feature", "new\n");
