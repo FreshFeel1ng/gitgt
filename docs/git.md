@@ -196,15 +196,19 @@ destructive-action confirmation remain in effect. Pull and Git-flow can issue se
 each commit-producing integration receives its own temporary scope.
 
 When a command opts into hook detection and the caller has not set `GIT_TRACE2_EVENT`, GitGT
-captures Trace2 on stderr. It correlates `child_start` with `child_exit` using the session and child
-IDs, requiring a nonzero exit from a recognized blocking hook (`pre-commit`, `prepare-commit-msg`,
-`commit-msg`, `pre-merge-commit`, `applypatch-msg`, `pre-applypatch`, `pre-rebase`, `pre-push`, or
-the `prepared` phase of `reference-transaction`) and a failed Git command. Ignored post-hook
-failures, incomplete traces, missing evidence and ordinary non-hook errors do not enable a bypass.
-Trace records and pending hooks are bounded; parsed diagnostics are removed from stderr while the
-original human-readable hook/Git output is retained in the command transcript. A caller-owned
-Trace2 destination remains untouched. Detection does not depend on hook manager names or message
-keywords.
+enables Trace2 through a per-command temporary configuration that includes the caller's real
+global Git config and points the Trace2 event target at a private temporary file. The temporary
+configuration and trace file are removed when the invocation finishes. `GIT_TRACE2_EVENT` is
+never added to the environment, so credential helpers and other network children (for example
+Git Credential Manager) do not inherit hook-detection tracing. It correlates `child_start` with
+`child_exit` using the session and child IDs, requiring a nonzero exit from a recognized blocking
+hook (`pre-commit`, `prepare-commit-msg`, `commit-msg`, `pre-merge-commit`, `applypatch-msg`,
+`pre-applypatch`, `pre-rebase`, `pre-push`, or the `prepared` phase of `reference-transaction`)
+and a failed Git command. Ignored post-hook failures, incomplete traces, missing evidence and
+ordinary non-hook errors do not enable a bypass. Trace records and pending hooks are bounded;
+trace diagnostics never enter the command transcript, while the original human-readable hook/Git
+output is retained. A caller-owned Trace2 destination remains untouched. Detection does not
+depend on hook manager names or message keywords.
 
 The error dialog distinguishes the originating operation. Commit retry requires an idle,
 conflict-free repository and a matching post-failure index/branch fingerprint. Push may remain

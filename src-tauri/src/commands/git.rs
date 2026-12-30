@@ -356,10 +356,17 @@ fn run_command_with_deadline_inner(
     if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
         return Err(AppError::c("git.readCancelled"));
     }
-    let trace_hooks = trace_hooks && std::env::var_os("GIT_TRACE2_EVENT").is_none();
+    // A caller-owned GIT_TRACE2_EVENT stays authoritative. Otherwise trace hooks through a
+    // GitGT-owned file configured in a temporary global config, so the environment inherited by
+    // credential helpers (for example Git Credential Manager) never receives a Trace2 variable.
+    let hook_trace = if trace_hooks && std::env::var_os("GIT_TRACE2_EVENT").is_none() {
+        super::git_graph::HookTrace::new().ok()
+    } else {
+        None
+    };
     command.args(args);
-    if trace_hooks {
-        command.env("GIT_TRACE2_EVENT", "2");
+    if let Some(trace) = &hook_trace {
+        trace.configure(command);
     }
     if stdin_input.is_some() {
         command.stdin(Stdio::piped());
@@ -424,10 +431,8 @@ fn run_command_with_deadline_inner(
             stdout_pipe.read_to_end(&mut bytes).map(|_| bytes)
         }
     });
-    let stderr_reader = std::thread::spawn(move || {
-        if trace_hooks {
-            super::git_graph::capture_stderr_with_hooks(stderr_pipe, 64 * 1024)
-        } else {
+    let stderr_reader =
+        std::thread::spawn(move || -> std::io::Result<super::git_graph::TraceStderr> {
             let mut bytes = Vec::new();
             (&mut stderr_pipe).take(64 * 1024).read_to_end(&mut bytes)?;
             std::io::copy(&mut stderr_pipe, &mut std::io::sink())?;
@@ -435,8 +440,7 @@ fn run_command_with_deadline_inner(
                 output: bytes,
                 failed_hook: false,
             })
-        }
-    });
+        });
 
     let deadline = Instant::now() + timeout;
     let status = loop {
@@ -499,6 +503,10 @@ fn run_command_with_deadline_inner(
     let stderr = stderr_reader
         .join()
         .map_err(|_| AppError::new("Git stderr reader failed"))??;
+    let failed_hook = hook_trace
+        .as_ref()
+        .is_some_and(super::git_graph::HookTrace::failed_hook)
+        || stderr.failed_hook;
     let input_error = stdin_writer.and_then(|writer| match writer.join() {
         Ok(Ok(())) => None,
         Ok(Err(error)) => Some(error.to_string()),
@@ -524,7 +532,7 @@ fn run_command_with_deadline_inner(
         status.success(),
         stdout,
         String::from_utf8_lossy(&stderr.output).to_string(),
-        stderr.failed_hook,
+        failed_hook,
     ))
 }
 
@@ -5135,6 +5143,69 @@ mod tests {
         super::commit_with_options(&repo.root, "  \t  ", &allow_empty).unwrap();
         assert!(repo.git(&["log", "-1", "--format=%B"]).trim().is_empty());
         assert_eq!(repo.git(&["rev-list", "--count", "HEAD"]).trim(), "2");
+    }
+    #[test]
+    fn hook_detection_keeps_trace2_out_of_child_environment() {
+        use super::super::git_ui::GitCommitOptions;
+
+        let repo = TestRepo::new();
+        repo.git(&["config", "commit.gpgsign", "false"]);
+        let hooks = repo.root.join(".git/no-hooks");
+        std::fs::create_dir_all(&hooks).unwrap();
+        let report = repo.root.join("hook-env.txt");
+        let report_path = report.to_string_lossy().replace('\\', "/");
+        let hook = hooks.join("pre-commit");
+        std::fs::write(
+            &hook,
+            format!(
+                "#!/bin/sh\nprintf '%s' \"${{GIT_TRACE2_EVENT-unset}}\" > \"{report_path}\"\necho TRACE_HOOK_REJECTED >&2\nexit 1\n"
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        repo.write("tracked.txt", "content\n");
+        repo.git(&["add", "--all"]);
+        let error = super::commit_with_options(
+            &repo.root,
+            "probe hook trace",
+            &GitCommitOptions::default(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.params.get("failedHook").map(String::as_str),
+            Some("true")
+        );
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), "unset");
+
+        // Sequencer/history mutations use the graph stream path instead of the deadline runner.
+        std::fs::remove_file(&report).unwrap();
+        let stream_args = vec![
+            "commit".to_owned(),
+            "-m".to_owned(),
+            "probe streamed hook trace".to_owned(),
+        ];
+        let mut command = git_cmd(repo.path());
+        command.args(&stream_args);
+        let error = super::super::git_graph::run_mutation_timeout_with_hook_detection(
+            &mut command,
+            repo.path(),
+            &stream_args,
+            30,
+        )
+        .unwrap_err();
+        assert_eq!(
+            error.params.get("failedHook").map(String::as_str),
+            Some("true")
+        );
+        assert!(error
+            .params
+            .get("message")
+            .is_some_and(|message| message.contains("TRACE_HOOK_REJECTED")));
+        assert_eq!(std::fs::read_to_string(&report).unwrap(), "unset");
     }
     #[cfg(unix)]
     #[test]

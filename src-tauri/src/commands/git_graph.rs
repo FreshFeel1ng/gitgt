@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     io::{BufRead, BufReader, Cursor, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -276,10 +276,11 @@ fn trace_event(line: &[u8]) -> Option<Trace2Event> {
     (!event.sid.is_empty() && event.file.is_some() && event.time.is_some()).then_some(event)
 }
 
-/// Remove Git Trace2 diagnostics from the user-visible stderr while retaining a bounded copy of
-/// hook output and the fact that a blocking hook rejected the command.
-pub(super) fn capture_stderr_with_hooks<R: Read>(
-    mut pipe: R,
+/// Remove Git Trace2 diagnostics from the captured trace stream while retaining a bounded copy of
+/// hook output and the fact that a blocking hook rejected the command. The runtime destination is
+/// the trace file owned by [`HookTrace`]; the same parser also accepts a stream for tests.
+pub(super) fn capture_trace_with_hooks<R: Read>(
+    mut trace: R,
     cap: usize,
 ) -> std::io::Result<TraceStderr> {
     let mut output = Vec::with_capacity(cap.min(16 * 1024));
@@ -342,7 +343,7 @@ pub(super) fn capture_stderr_with_hooks<R: Read>(
     };
 
     loop {
-        let count = pipe.read(&mut buffer)?;
+        let count = trace.read(&mut buffer)?;
         if count == 0 {
             break;
         }
@@ -377,6 +378,133 @@ pub(super) fn capture_stderr_with_hooks<R: Read>(
         output,
         failed_hook,
     })
+}
+
+/// Trace2 destination owned by GitGT for one Git invocation.
+///
+/// Trace2 targets passed with `-c` or `GIT_CONFIG_COUNT` are not read during Git startup, so this
+/// uses a temporary global config that includes the caller's real global config. The trace goes to
+/// a private file rather than stderr: `GIT_TRACE2_EVENT` is never added to the environment that
+/// credential helpers and other network children inherit, and trace diagnostics never enter the
+/// user-visible command transcript.
+pub(super) struct HookTrace {
+    directory: PathBuf,
+    config: PathBuf,
+    trace: PathBuf,
+}
+
+impl HookTrace {
+    pub(super) fn new() -> std::io::Result<Self> {
+        let directory = std::env::temp_dir().join(format!(
+            "gitgt-hook-trace-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir(&directory)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
+        }
+        let config = directory.join("global.gitconfig");
+        let trace = directory.join("trace.jsonl");
+        let mut contents = String::new();
+        for path in caller_global_configs() {
+            contents.push_str(&format!(
+                "[include]\n\tpath = \"{}\"\n",
+                config_path_value(&path)
+            ));
+        }
+        contents.push_str(&format!(
+            "[trace2]\n\teventTarget = \"{}\"\n",
+            config_path_value(&trace)
+        ));
+        std::fs::write(&config, contents)?;
+        Ok(Self {
+            directory,
+            config,
+            trace,
+        })
+    }
+
+    pub(super) fn configure(&self, command: &mut Command) {
+        command.env("GIT_CONFIG_GLOBAL", &self.config);
+    }
+
+    pub(super) fn failed_hook(&self) -> bool {
+        std::fs::File::open(&self.trace)
+            .ok()
+            .and_then(|file| capture_trace_with_hooks(BufReader::new(file), 0).ok())
+            .is_some_and(|trace| trace.failed_hook)
+    }
+}
+
+impl Drop for HookTrace {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.directory);
+    }
+}
+
+fn config_path_value(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "/")
+        .replace('"', "\\\"")
+}
+
+/// Global config files Git would read for this command. Setting `GIT_CONFIG_GLOBAL` replaces the
+/// default lookup, so the temporary config has to include the same files to stay transparent.
+fn caller_global_configs() -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(configured) = std::env::var_os("GIT_CONFIG_GLOBAL") {
+        if configured.is_empty() {
+            return paths;
+        }
+        let path = PathBuf::from(configured);
+        let path = if path.is_absolute() {
+            path
+        } else {
+            std::env::current_dir()
+                .map(|directory| directory.join(&path))
+                .unwrap_or(path)
+        };
+        if path.is_file() {
+            paths.push(path);
+        }
+        return paths;
+    }
+    let xdg_home = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let home = std::env::var_os("HOME")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("USERPROFILE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        })
+        .or_else(|| {
+            let drive = std::env::var_os("HOMEDRIVE")?;
+            let path = std::env::var_os("HOMEPATH")?;
+            if drive.is_empty() || path.is_empty() {
+                return None;
+            }
+            let mut joined = drive;
+            joined.push(path);
+            Some(PathBuf::from(joined))
+        });
+    if let Some(config_home) = xdg_home.or_else(|| home.as_ref().map(|home| home.join(".config"))) {
+        let xdg_config = config_home.join("git").join("config");
+        if xdg_config.is_file() {
+            paths.push(xdg_config);
+        }
+    }
+    if let Some(home) = home {
+        let dot_config = home.join(".gitconfig");
+        if dot_config.is_file() {
+            paths.push(dot_config);
+        }
+    }
+    paths
 }
 
 pub(super) struct CaptureReader<'a, R = std::process::ChildStdout> {
@@ -497,6 +625,14 @@ fn stream_inner<'a, T: Send + 'static>(
     reader: impl FnOnce(CaptureReader<'_>) -> std::io::Result<T> + Send + 'static,
 ) -> AppResult<T> {
     let (command, mut command_log) = command.into().start(root);
+    let hook_trace = if capture_hook_trace && std::env::var_os("GIT_TRACE2_EVENT").is_none() {
+        HookTrace::new().ok()
+    } else {
+        None
+    };
+    if let Some(trace) = &hook_trace {
+        trace.configure(command);
+    }
     if let Err(error) = super::git_transport::prepare(command, root, args, cancel) {
         if let Some(log) = command_log.take() {
             log.fail(error.to_string());
@@ -524,14 +660,10 @@ fn stream_inner<'a, T: Send + 'static>(
     let record_stdout = command_log.is_some();
     let out = std::thread::spawn(move || read_stdout(stdout, record_stdout, reader));
     let err = std::thread::spawn(move || {
-        if capture_hook_trace {
-            capture_stderr_with_hooks(stderr, limits().stderr_bytes)
-        } else {
-            capped(stderr, limits().stderr_bytes).map(|output| TraceStderr {
-                output,
-                failed_hook: false,
-            })
-        }
+        capped(stderr, limits().stderr_bytes).map(|output| TraceStderr {
+            output,
+            failed_hook: false,
+        })
     });
     let writer = input.map(|input| {
         let input = input.to_vec();
@@ -619,6 +751,7 @@ fn stream_inner<'a, T: Send + 'static>(
             detail.as_deref(),
         );
     }
+    let failed_hook = hook_trace.as_ref().is_some_and(HookTrace::failed_hook) || error.failed_hook;
     if !status.success() && !enough.load(Ordering::Relaxed) {
         let mut git_error = AppError::git(
             root,
@@ -626,7 +759,7 @@ fn stream_inner<'a, T: Send + 'static>(
             status.code(),
             String::from_utf8_lossy(&error.output).trim(),
         );
-        if error.failed_hook {
+        if failed_hook {
             git_error.params.insert("failedHook", "true".to_owned());
         }
         return Err(git_error);
@@ -663,8 +796,6 @@ pub(super) fn run_mutation_timeout_with_hook_detection<'a>(
     if std::env::var_os("GIT_TRACE2_EVENT").is_some() {
         return run_mutation_timeout(command, root, args, None, seconds);
     }
-    let mut command = command.into();
-    command.command_mut().env("GIT_TRACE2_EVENT", "2");
     stream_inner(
         command,
         root,
@@ -2416,7 +2547,7 @@ mod tests {
             "CUSTOM_HOOK_FAILURE\n",
             "{\"event\":\"child_exit\",\"sid\":\"session\",\"time\":\"now\",\"file\":\"run-command.c\",\"child_id\":7,\"code\":1}\n",
         );
-        let captured = capture_stderr_with_hooks(Cursor::new(input.as_bytes()), 128).unwrap();
+        let captured = capture_trace_with_hooks(Cursor::new(input.as_bytes()), 128).unwrap();
         assert!(captured.failed_hook);
         assert_eq!(captured.output, b"CUSTOM_HOOK_FAILURE\n");
     }
@@ -2428,7 +2559,7 @@ mod tests {
             r#"{"event":"child_exit","sid":"session","time":"now","file":"git","child_id":3}"#
         );
         assert!(
-            !capture_stderr_with_hooks(Cursor::new(input.as_bytes()), 128)
+            !capture_trace_with_hooks(Cursor::new(input.as_bytes()), 128)
                 .unwrap()
                 .failed_hook
         );
@@ -2440,7 +2571,7 @@ mod tests {
             "POST_HOOK_OUTPUT\n",
             "{\"event\":\"child_exit\",\"sid\":\"session\",\"time\":\"now\",\"file\":\"run-command.c\",\"child_id\":3,\"code\":1}\n",
         );
-        let captured = capture_stderr_with_hooks(Cursor::new(input.as_bytes()), 128).unwrap();
+        let captured = capture_trace_with_hooks(Cursor::new(input.as_bytes()), 128).unwrap();
         assert!(!captured.failed_hook);
         assert_eq!(captured.output, b"POST_HOOK_OUTPUT\n");
     }
@@ -2456,11 +2587,11 @@ mod tests {
             "NOT_A_BLOCKING_HOOK_FAILURE\n",
             "{\"event\":\"child_exit\",\"sid\":\"session\",\"time\":\"now\",\"file\":\"run-command.c\",\"child_id\":5,\"code\":1}\n",
         );
-        let captured = capture_stderr_with_hooks(Cursor::new(prepared.as_bytes()), 128).unwrap();
+        let captured = capture_trace_with_hooks(Cursor::new(prepared.as_bytes()), 128).unwrap();
         assert!(captured.failed_hook);
         assert_eq!(captured.output, b"CUSTOM_HOOK_FAILURE\n");
 
-        let captured = capture_stderr_with_hooks(Cursor::new(committed.as_bytes()), 128).unwrap();
+        let captured = capture_trace_with_hooks(Cursor::new(committed.as_bytes()), 128).unwrap();
         assert!(!captured.failed_hook);
         assert_eq!(captured.output, b"NOT_A_BLOCKING_HOOK_FAILURE\n");
     }
