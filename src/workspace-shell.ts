@@ -239,7 +239,7 @@ export class WorkspaceShell {
   welcome() {
     const list = this.state.recent.slice(0, 6)
     return `<section class="repository-welcome"><div class="welcome-heading"><div class="welcome-mark">${icon('gitgt', 64)}</div><div><h1 tabindex="-1">${h(this.options.info().name)}</h1><span class="version">v${h(this.options.info().version)}</span></div></div>
-      <div class="repository-actions"><button class="button primary" data-open-local ${this.nativeAttrs()}>${icon('folder', 17)}<span>${h(this.t('打开本地仓库'))}</span></button><button class="button secondary" data-clone ${this.nativeAttrs()}>${icon('download', 17)}<span>${h(this.t('克隆仓库'))}</span></button><button class="button secondary" data-init ${this.nativeAttrs()}>${icon('plus', 17)}<span>${h(this.t('创建本地仓库'))}</span></button><button class="button secondary" data-scan ${this.nativeAttrs()}>${icon('search', 17)}<span>${h(this.t('扫描目录'))}</span></button></div>
+      <div class="repository-actions"><button class="button primary" data-open-local ${this.nativeAttrs()}>${icon('folder', 17)}<span>${h(this.t('打开本地仓库'))}</span></button><button class="button secondary" data-github ${this.nativeAttrs()}>${icon('server', 17)}<span>${h(this.t('GitHub 仓库'))}</span></button><button class="button secondary" data-clone ${this.nativeAttrs()}>${icon('download', 17)}<span>${h(this.t('克隆仓库'))}</span></button><button class="button secondary" data-init ${this.nativeAttrs()}>${icon('plus', 17)}<span>${h(this.t('创建本地仓库'))}</span></button><button class="button secondary" data-scan ${this.nativeAttrs()}>${icon('search', 17)}<span>${h(this.t('扫描目录'))}</span></button></div>
       ${native ? '' : `<p class="preview-notice">${h(this.t('浏览器预览'))}</p>`}
       <div class="recent-heading"><h2>${h(this.t('最近打开'))}</h2><button class="text-button" data-all-repositories>${h(this.t('更多'))}</button></div>
       <div class="recent-repositories">${list.length ? list.map((r) => `<div class="recent-repository" data-recent="${h(r.id)}"><button data-open-recent="${h(r.id)}" ${this.nativeAttrs()} title="${h(r.root)}">${icon(r.isWorktree ? 'worktree' : 'folder', 24)}<span><strong title="${h(r.name)}">${h(r.name)}</strong><span class="recent-path" title="${h(r.root)}">${h(r.root)}</span></span><span class="recent-group" title="${h(this.groupName(r.groupId))}">${h(this.groupName(r.groupId))}</span></button><button class="icon-button" data-recent-menu="${h(r.id)}" aria-haspopup="menu" aria-label="${h(this.t('更多'))} · ${h(r.name)}" title="${h(this.t('更多'))}">${icon('more', 17)}</button></div>`).join('') : `<div class="recent-empty">${h(this.t('没有最近仓库'))}</div>`}</div>
@@ -479,6 +479,7 @@ export class WorkspaceShell {
     bind('[data-manage-groups], [data-group-management]', () => this.manageGroups())
     bind('[data-add-repository]', () => this.addMenu())
     bind('[data-open-local]', () => void this.chooseLocal())
+    bind('[data-github]', () => void this.githubDialog())
     bind('[data-clone]', () => void this.cloneDialog())
     bind(
       '[data-all-repositories]',
@@ -750,6 +751,11 @@ export class WorkspaceShell {
         action: () => void this.allRepositories().catch((error) => this.error(error)),
       },
       { label: this.t('打开本地仓库'), action: () => void this.chooseLocal(), disabled: !native },
+      {
+        label: this.t('GitHub 仓库'),
+        action: () => void this.githubDialog(),
+        disabled: !native,
+      },
       { label: this.t('克隆仓库'), action: () => this.cloneDialog(), disabled: !native },
       {
         label: this.t('创建本地仓库'),
@@ -876,21 +882,47 @@ export class WorkspaceShell {
     const closed = this.state.tabs.filter((tab) => ids.has(tab.id))
     await this.closeSelectedTabs(closed, () => this.state.tabs.find((tab) => tab.id === id))
   }
-  private async cloneDialog() {
+  private async githubDialog() {
     const groupId = this.state.activeGroupId
+    try {
+      const { showGitHubRepositories } = await import('./workspace-github')
+      if (this.disposed) return
+      showGitHubRepositories({
+        t: this.t,
+        show: (...args) => this.show(...args),
+        close: () => this.closeDialog(),
+        closeLabel: this.common('关闭'),
+        clone: (repository) => {
+          this.closeDialog()
+          void this.cloneDialog({ source: repository.cloneUrl, name: repository.name }, groupId)
+        },
+        alive: (form) => !this.disposed && form.isConnected,
+        error: (error) => this.error(error),
+      })
+    } catch (error) {
+      this.error(error)
+    }
+  }
+  private async cloneDialog(
+    prefill?: import('./workspace-clone').CloneDialogPrefill,
+    groupId = this.state.activeGroupId,
+  ) {
     try {
       const { openCloneDialog } = await import('./workspace-clone')
       if (this.disposed) return
-      openCloneDialog({
-        t: this.t,
-        show: (...args) => this.show(...args),
-        open: (info) => this.open({ ...info, groupId }),
-        alive: (form) => !this.disposed && form.isConnected,
-        error: (error) => this.error(error),
-        cancel: (fn) => {
-          this.cancelDialogRequest = fn
+      openCloneDialog(
+        {
+          t: this.t,
+          show: (...args) => this.show(...args),
+          open: (info) => this.open({ ...info, groupId }),
+          alive: (form) => !this.disposed && form.isConnected,
+          error: (error) => this.error(error),
+          cancel: (fn) => {
+            this.cancelDialogRequest = fn
+          },
         },
-      })
+        prefill,
+      )
     } catch (error) {
       this.error(error)
     }
@@ -1110,6 +1142,7 @@ export class WorkspaceShell {
       void this.allRepositories().catch((error) => this.error(error))
     if (action === 'shell:settings') this.options.navigate('settings')
     if (action === 'shell:open') void this.chooseLocal()
+    if (action === 'shell:github') void this.githubDialog()
     if (action === 'shell:clone') this.cloneDialog()
     if (action === 'shell:init') void this.initializeRepository()
     if (action === 'shell:scan') void this.scan()

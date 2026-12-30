@@ -24,6 +24,7 @@ pub mod git_tags;
 pub mod git_test_repo;
 pub mod git_tracking;
 pub mod git_ui;
+pub mod github;
 pub mod project_tools;
 pub mod tasks;
 

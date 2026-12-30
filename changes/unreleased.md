@@ -1,5 +1,14 @@
 # Unreleased
 
+### GitHub repositories
+
+- The welcome page and **Add** menu now include **GitHub repositories**. GitGT uses the account already signed in to GitHub CLI to list up to 200 owned repositories with visibility, fork, archive, language and update information. Search by name, description or language, filter by private repositories or forks, and refresh on demand without background polling.
+- Choose **Clone and open** to close the panel and open the existing clone dialog with the repository URL and name prefilled. URL validation, destination selection, progress, cancellation and opening the resulting project keep their existing behavior; the project view then shows commit history, working tree state and ahead/behind counts. GitHub tokens stay with GitHub CLI, and CI check status is not queried in this first version.
+
+### Git reliability
+
+- Hook detection now writes Trace2 events to a private per-command file configured through a temporary global config that includes the user's real global config. `GIT_TRACE2_EVENT` is no longer added to the environment inherited by Git Credential Manager and other network children, while failed-hook detection keeps working.
+
 ### History and comparisons
 
 - In history, **Code search** finds commits that changed the number of occurrences of a string in a file. Toggle `.*` to match added or deleted lines by regex. Press Enter or click **Search code**. Results load ten at a time, newest first. Load more from the footer or cancel at any time.

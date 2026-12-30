@@ -1261,6 +1261,98 @@ describe('repository shell interactions', () => {
     expect(shell.state.recent.find((item) => item.root === '/parallel')?.name).toBe('Focused patch')
     await reopen()
   })
+  it('opens GitHub repositories from the welcome page and prefills clone from a selected repository', async () => {
+    boundary.call.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
+      if (command === 'git_github_repositories')
+        return {
+          account: 'FreshFeel1ng',
+          host: 'github.com',
+          limit: 200,
+          repositories: [
+            {
+              nameWithOwner: 'FreshFeel1ng/gitgt',
+              name: 'gitgt',
+              owner: 'FreshFeel1ng',
+              url: 'https://github.com/FreshFeel1ng/gitgt',
+              cloneUrl: 'https://github.com/FreshFeel1ng/gitgt.git',
+              description: 'Git tools',
+              visibility: 'PUBLIC',
+              isPrivate: false,
+              isFork: true,
+              isArchived: false,
+              language: 'TypeScript',
+              defaultBranch: 'main',
+              updatedAt: '2026-12-30T02:01:35Z',
+              pushedAt: null,
+            },
+          ],
+        }
+      if (command === 'git_clone_branches') return ['main']
+      if (command === 'git_clone_repository')
+        return { root: '/home/test/gitgt', name: 'gitgt', isWorktree: false }
+      if (command === 'git_open_repository')
+        return { root: args?.path, name: 'gitgt', isWorktree: false }
+      if (command === 'git_close_repository' || command === 'git_cancel_clone') return
+      throw new Error(`Unexpected ${command}`)
+    })
+    shell.initialize(emptyWorkspace())
+    render()
+    expect(element('[data-github]').textContent).toContain('GitHub repositories')
+    element('[data-github]').click()
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-github-results]')?.textContent).toContain(
+        'FreshFeel1ng/gitgt',
+      ),
+    )
+    document.querySelector<HTMLButtonElement>('[data-github-clone="0"]')!.click()
+    await vi.waitFor(() =>
+      expect(document.querySelector('dialog input[name="url"]')).not.toBeNull(),
+    )
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.classList.contains('github-dialog')).toBe(false)
+    const form = dialog.querySelector('form')!
+    const url = form.elements.namedItem('url') as HTMLInputElement
+    const name = form.elements.namedItem('name') as HTMLInputElement
+    const destination = form.elements.namedItem('destination') as HTMLInputElement
+    expect(url.value).toBe('https://github.com/FreshFeel1ng/gitgt.git')
+    await vi.waitFor(() =>
+      expect(
+        boundary.call.mock.calls.some(
+          ([command, args]) => command === 'git_clone_branches' && args?.url === url.value.trim(),
+        ),
+      ).toBe(true),
+    )
+    await vi.waitFor(() => expect(destination.disabled).toBe(false))
+    expect(name.value).toBe('gitgt')
+    expect(destination.value).toBe('/home/test/gitgt')
+    form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+    await vi.waitFor(() =>
+      expect(shell.state.tabs.find((tab) => tab.root === '/home/test/gitgt')?.name).toBe('gitgt'),
+    )
+    const cloneCall = boundary.call.mock.calls.find(
+      ([command]) => command === 'git_clone_repository',
+    )
+    expect(cloneCall?.[1]).toMatchObject({
+      url: 'https://github.com/FreshFeel1ng/gitgt.git',
+      destination: '/home/test/gitgt',
+    })
+  })
+  it('routes the GitHub repositories shell menu action', async () => {
+    boundary.call.mockImplementation(async (command: string) => {
+      if (command === 'git_github_repositories')
+        return { account: 'FreshFeel1ng', host: 'github.com', limit: 200, repositories: [] }
+      throw new Error(`Unexpected ${command}`)
+    })
+    shell.initialize(emptyWorkspace())
+    render()
+    shell.handleMenu('shell:github')
+    await vi.waitFor(() =>
+      expect(document.querySelector('[data-github-results]')?.textContent).toContain(
+        'No GitHub repositories',
+      ),
+    )
+    expect(document.querySelector('[data-github-summary]')?.textContent).toContain('@FreshFeel1ng')
+  })
   it('cancels the clone request and the current branch discovery when its dialog closes', async () => {
     const clone = deferred<{ root: string; name: string; isWorktree: boolean }>(),
       branchReads: {

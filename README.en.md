@@ -38,6 +38,10 @@ Click **Refresh** or double-click MeiMei to refresh local state and then fetch f
 - The text conflict preview counts unresolved blocks in the current file. Jump to the previous or next conflict across files matching the filter. Resolve one block or all remaining blocks in the current file.
 - New commits run project hooks by default. Rewriting or integrating existing commits skips hooks for that invocation by default. Follow the recovery prompt if a hook blocks an operation. See [Git behavior and hooks](docs/git.md).
 
+### Clone from your GitHub account
+
+**GitHub repositories** on the welcome page and in the **Add** menu lists repositories owned by the account already signed in to GitHub CLI. Search by name, description or language and filter private repositories or forks. Choose **Clone and open** to close the panel and open the existing clone dialog with the repository URL and name prefilled; confirm the destination to clone and view commit history, working tree state and ahead/behind counts in the project view. GitGT does not read or store GitHub tokens and does not query GitHub Actions checks in this first version. Company projects keep using their own remotes, credentials and commit email.
+
 ## See the interface
 
 ### Light

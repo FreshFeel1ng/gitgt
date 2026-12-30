@@ -44,7 +44,8 @@ function cloneName(value: string): string | null {
     ?.replace(/\.git$/i, '')
   return name && name !== '.' && name !== '..' && !/[\\<>:"|?*]/.test(name) ? name : null
 }
-export function openCloneDialog(host: Host) {
+export type CloneDialogPrefill = { source?: string; name?: string }
+export function openCloneDialog(host: Host, prefill: CloneDialogPrefill = {}) {
   const { t } = host
   const requestId = crypto.randomUUID()
   let discovery: string | undefined,
@@ -185,5 +186,13 @@ export function openCloneDialog(host: Host) {
       }
     })
     .catch(host.error)
+  const initialSource = prefill.source?.trim()
+  if (initialSource && cloneName(initialSource)) {
+    url.value = initialSource
+    const preferredName = prefill.name?.trim()
+    if (preferredName) name.value = preferredName
+    setSourceState('loading')
+    void verify()
+  }
   update()
 }

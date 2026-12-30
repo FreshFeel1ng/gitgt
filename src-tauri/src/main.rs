@@ -408,6 +408,7 @@ fn main() {
             commands::git_repositories::git_close_repository,
             commands::git_repositories::git_choose_directory,
             commands::git_repositories::git_choose_file,
+            commands::github::git_github_repositories,
             commands::git_repositories::git_clone_repository,
             commands::git_repositories::git_clone_branches,
             commands::git_repositories::git_cancel_clone,
